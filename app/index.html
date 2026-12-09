@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fruchtfolge-Planer</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2f6b3a">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="vendor/leaflet-draw/leaflet.draw.css">
+<style>
+:root{--bg:#f4f3ee;--card:#fff;--ink:#1f211c;--mut:#666a5e;--line:#dcdacd;--acc:#2f6b3a;--acc2:#e7f0e5;--warn:#9a5700;--warnbg:#fff4e0;--bad:#b3261e;--badbg:#fdecea;--sh:0 1px 3px rgba(0,0,0,.08)}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1c19;--card:#262823;--ink:#ecece4;--mut:#a3a398;--line:#3a3c35;--acc:#7fc48a;--acc2:#2c3a2d;--warn:#e0a050;--warnbg:#3a2f1c;--bad:#f2867f;--badbg:#3d2321}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;font:14px/1.45 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);display:flex;overflow:hidden}
+#map{flex:1;min-width:0;position:relative}
+#panel{width:480px;max-width:55vw;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--bg)}
+@media(max-width:860px){body{flex-direction:column}#map{flex:none;height:38vh}#panel{width:auto;max-width:none;flex:1;min-height:0;border-left:0}}
+header.top{padding:10px 12px 0;background:var(--card);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px}.brand img{width:26px;height:26px}
+.brand .save{margin-left:auto;font-weight:400;font-size:12px;color:var(--mut)}
+nav.tabs{display:flex;gap:2px;margin-top:8px}
+nav.tabs button,nav.sub button{border:0;background:none;padding:8px 12px;border-bottom:3px solid transparent;border-radius:0;color:var(--mut);font-weight:600}
+nav.tabs button.on,nav.sub button.on{color:var(--acc);border-bottom-color:var(--acc)}
+nav.sub{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:0 0 10px}
+main{flex:1;overflow-y:auto;padding:12px}
+h2{font-size:17px;margin:0}h3{font-size:15px;margin:0 0 6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px;box-shadow:var(--sh)}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:0 0 10px;padding:6px 10px 10px}legend{font-weight:600;padding:0 4px;color:var(--mut);font-size:12px}
+button,select,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:7px;padding:6px 10px}
+input[type=checkbox]{padding:0;width:16px;height:16px;vertical-align:-3px;accent-color:var(--acc)}
+button{cursor:pointer}button:hover{border-color:var(--acc)}button:disabled{opacity:.5;cursor:default}
+button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}@media(prefers-color-scheme:dark){button.pri{color:#13210f}}
+button.big{padding:10px 14px;font-weight:600}
+button.danger{color:var(--bad);border-color:var(--bad)}button.link{border:0;background:none;padding:2px 4px;color:var(--acc);text-decoration:underline}
+label.f{display:block;margin:8px 0 3px;color:var(--mut);font-size:12px}
+label.c{display:flex;gap:6px;align-items:center;margin:5px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:120px}.row>.auto{flex:none;min-width:0}
+.between{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}@media(max-width:500px){.grid2{grid-template-columns:1fr}}
+select,input:not([type=checkbox]){width:100%}
+.mut{color:var(--mut);font-size:12px}.err{color:var(--bad)}
+.note{background:var(--warnbg);color:var(--warn);border-radius:7px;padding:6px 9px;font-size:12.5px;margin:5px 0}
+.info{background:var(--acc2);border-radius:7px;padding:8px 10px;font-size:13px;margin:6px 0}
+.help{display:inline-flex;width:16px;height:16px;border-radius:50%;background:var(--line);color:var(--mut);font-size:11px;align-items:center;justify-content:center;cursor:help;margin-left:3px;font-weight:700}
+.actions{display:flex;gap:6px;flex-wrap:wrap}#fieldView .actions button{padding:5px 9px;font-size:13px}
+/* Schlagliste */
+.flist .it{display:flex;align-items:center;gap:10px;padding:8px;border-radius:8px;cursor:pointer}
+.flist .it:hover{background:var(--acc2)}.flist .it .nm{flex:1;min-width:0}.flist .it .nm b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:14px;height:14px;border-radius:4px;flex:none;border:1px solid rgba(0,0,0,.2)}
+.empty{text-align:center;padding:18px 8px;color:var(--mut)}
+/* Erste Schritte */
+.steps{list-style:none;margin:6px 0 0;padding:0}.steps li{display:flex;gap:8px;align-items:center;padding:5px 0}
+.steps .ok{width:20px;height:20px;border-radius:50%;border:2px solid var(--line);flex:none;display:flex;align-items:center;justify-content:center;font-size:12px}
+.steps li.done .ok{background:var(--acc);border-color:var(--acc);color:#fff}.steps li.done span.t{color:var(--mut);text-decoration:line-through}
+.steps li button{margin-left:auto;padding:3px 8px;font-size:12px}
+/* Arbeitsplan */
+.cycle .head{display:flex;gap:8px;align-items:center}
+.badge{display:inline-block;min-width:34px;text-align:center;padding:2px 8px;border-radius:12px;font-weight:700;color:#fff}
+table{width:100%;border-collapse:collapse}td,th{padding:5px 4px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:12px;color:var(--mut);font-weight:600}
+tr.done td{color:var(--mut)}tr.done td.lbl{text-decoration:line-through}tr.skip td{color:var(--mut);font-style:italic}
+td.num{text-align:right;white-space:nowrap}td.dt{white-space:nowrap}
+.opt{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:8px;padding:0 5px;margin-left:4px}
+.next{background:var(--acc2)}
+/* Empfehlung */
+.rec{border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin:8px 0;background:var(--card)}
+.rec summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center}.rec summary::-webkit-details-marker{display:none}
+.rec ul{margin:4px 0 6px 18px;padding:0}.rec li{margin:2px 0}
+.rec h4{margin:8px 0 2px;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+.pro li::marker{content:"+ ";color:var(--acc);font-weight:700}.con li::marker{content:"− ";color:var(--bad);font-weight:700}.gen li::marker{content:"• ";color:var(--mut)}
+.mini{display:inline-block;height:6px;border-radius:3px;background:var(--acc);vertical-align:middle}
+/* Arbeitszeit */
+.bar{height:10px;background:var(--acc);border-radius:4px}
+/* Karte */
+.maphint{position:absolute;z-index:500;left:50%;top:14px;transform:translateX(-50%);background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 14px;box-shadow:0 3px 12px rgba(0,0,0,.18);max-width:90%;display:flex;gap:10px;align-items:center}
+.legend{background:var(--card);color:var(--ink);padding:6px 9px;border-radius:8px;box-shadow:var(--sh);font-size:12px;max-height:40vh;overflow:auto}
+.legend div{display:flex;gap:6px;align-items:center;margin:2px 0}
+@media(max-width:860px){.legend{max-height:13vh;font-size:11px;padding:4px 7px}.legend div{margin:0}}
+/* Dialog und Meldungen */
+dialog{border:0;border-radius:12px;padding:0;max-width:min(460px,92vw);width:100%;background:var(--card);color:var(--ink);box-shadow:0 10px 40px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{margin:4px 0 8px}
+.dlgbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+#toasts{position:fixed;right:16px;bottom:16px;z-index:2000;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.toast{background:#2b2e27;color:#fff;padding:9px 14px;border-radius:9px;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:360px;animation:tin .2s}
+.toast.err{background:var(--bad)}@keyframes tin{from{opacity:0;transform:translateY(8px)}}
+.printhead{display:none}
+.banner{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--warnbg);color:var(--warn);padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}.banner button{flex:none}.banner.info{background:var(--acc2);color:var(--ink)}
+.det{display:none}tr.next .det,tr.late .det{display:block}
+@media print{
+  body{display:block;overflow:visible;background:#fff;color:#000}#map,header.top,nav.sub,.noprint,#toasts{display:none!important}
+  #panel{width:auto;max-width:none;border:0;display:block}main{overflow:visible;padding:0}.card{box-shadow:none;break-inside:avoid}
+  .printhead{display:block;margin-bottom:8px}.det{display:block!important}.cycle details{display:none}
+}
+</style>
+</head>
+<body>
+<div id="map"><div id="mapHint" class="maphint" hidden></div></div>
+<div id="panel">
+  <header class="top">
+    <div class="brand"><img src="icon.svg" alt=""> Fruchtfolge-Planer <span class="save" id="saveState"></span></div>
+    <nav class="tabs" id="mainTabs">
+      <button data-tab="fields" class="on">Schläge</button><button data-tab="farm">Betrieb</button>
+      <button data-tab="work">Arbeitszeit</button><button data-tab="help">Hilfe</button>
+    </nav>
+  </header>
+  <div id="fileBanner" class="banner noprint" hidden></div>
+  <div id="demoBanner" class="banner info noprint" hidden></div>
+  <main id="main">
+    <!-- SCHLÄGE -->
+    <section id="tab-fields">
+      <div id="fieldsHome">
+        <div id="onboard" class="card" hidden></div>
+        <div class="card">
+          <div class="actions">
+            <button class="pri big" id="drawBtn">+ Schlag einzeichnen</button>
+            <button id="importBtn">Flächen importieren …</button>
+            <button id="farmBtn">Hofstelle setzen</button>
+          </div>
+          <div class="row" style="margin-top:10px"><input id="geoQ" placeholder="Ort oder Adresse suchen (z. B. Gemeinde, Straße)"><button class="auto" id="geoBtn">Suchen</button></div>
+          <div id="geoRes"></div>
+          <div class="mut" id="farmTxt" style="margin-top:6px"></div>
+        </div>
+        <div class="card">
+          <div class="between"><h3 style="margin:0">Meine Schläge</h3><span class="mut" id="sum"></span></div>
+          <input id="flFilter" placeholder="Schlag suchen …" style="margin:8px 0" hidden>
+          <div class="flist" id="flist"></div>
+        </div>
+      </div>
+      <div id="fieldView" hidden>
+        <div class="printhead" id="printHead"></div>
+        <div class="card noprint">
+          <button class="link" id="backBtn" style="padding-left:0">← Alle Schläge</button>
+          <h2 id="fName" style="margin-top:4px"></h2><div class="mut" id="fMeta"></div>
+          <div class="actions" style="margin-top:8px"><button id="renBtn">Umbenennen</button><button id="geomBtn">Grenzen ändern</button><button id="printBtn">Arbeitsplan drucken</button><button class="danger" id="delBtn" style="margin-left:auto">Löschen</button></div>
+        </div>
+        <nav class="sub noprint" id="subTabs"></nav>
+        <div id="sub-plan" data-sub></div>
+        <div id="sub-rec" data-sub hidden></div>
+        <div id="sub-soil" data-sub hidden></div>
+      </div>
+    </section>
+    <!-- BETRIEB -->
+    <section id="tab-farm" hidden>
+      <div class="card"><h3>Region und Düngerecht</h3>
+        <label class="f">Bundesland</label><select id="land" data-set></select>
+        <div id="landInfo"></div>
+        <details><summary class="mut">Bundesweite Düngeregeln (Hinweise)</summary><div id="rules" class="mut"></div></details>
+        <details style="margin-top:6px"><summary class="mut">Abweichende Sperrfristen (Allgemeinverfügung)</summary>
+          <label class="f">Sperrfrist Grünland, normale Flächen (leer = 01.11.–31.01.)</label>
+          <div class="row"><input id="shS" placeholder="Beginn TT.MM." data-set><input id="shE" placeholder="Ende TT.MM." data-set></div>
+          <label class="f">Sperrfrist Grünland, Rote Gebiete (leer = 01.10.–31.01.)</label>
+          <div class="row"><input id="rdS" placeholder="Beginn TT.MM." data-set><input id="rdE" placeholder="Ende TT.MM." data-set></div>
+        </details>
+      </div>
+      <div class="card"><h3>Betrieb <span class="help" title="Diese Angaben nutzt die Kulturempfehlung: z. B. werden Zuckerrüben ohne Lieferrecht nicht empfohlen, Kleegras nur mit Futterverwertung.">?</span></h3>
+        <div class="grid2">
+          <label class="c"><input type="checkbox" id="fEco" data-set> Ökologischer Landbau</label>
+          <label class="c"><input type="checkbox" id="fForage" data-set> Futterbedarf (Rinder, Schafe)</label>
+          <label class="c"><input type="checkbox" id="fBiogas" data-set> Biogasanlage / Abnehmer</label>
+          <label class="c"><input type="checkbox" id="fBeet" data-set> Zuckerrüben-Lieferrecht</label>
+          <label class="c"><input type="checkbox" id="fPotato" data-set> Kartoffel-Vertrag</label>
+          <label class="c"><input type="checkbox" id="fVeg" data-set> Gemüse-Vertrag</label>
+        </div>
+        <label class="c" style="margin-top:8px"><input type="checkbox" id="animOn" data-set> Tierhaltung: organischen Stickstoff gegen die 170-kg-Grenze prüfen</label>
+        <div id="animBox" hidden><table id="animTbl"></table><button id="animAdd" type="button" style="margin-top:6px">+ Tierart</button>
+          <div id="herd" class="info"></div>
+          <div class="mut">kg N je Tier und Jahr aus deiner Düngeplanung bzw. DüV Anlage 1 eintragen (keine Standardwerte hinterlegt).</div></div>
+      </div>
+      <div class="card" id="fileCard"><h3>Datendatei auf dem PC</h3><div class="mut" id="storeInfo" style="margin-bottom:6px"></div><div id="fileBox"></div></div>
+      <div class="card"><h3>Datensicherung</h3>
+        <div class="mut">Der Planer legt im Browser täglich automatisch eine Sicherung an (die letzten 14 Tage). Eine heruntergeladene Sicherung kannst du auf einem anderen PC oder Browser wieder einspielen.</div>
+        <div class="actions" style="margin-top:8px">
+          <button type="button" class="pri" id="exportBtn">Sicherung herunterladen</button>
+          <button id="restoreBtn" type="button">Sicherung einspielen …</button>
+        </div>
+        <details style="margin-top:8px"><summary class="mut">Automatische Sicherungen</summary><div id="backupList"></div></details>
+      </div>
+      <div class="mut" id="disc"></div>
+    </section>
+    <!-- ARBEITSZEIT -->
+    <section id="tab-work" hidden>
+      <div class="card"><div class="between"><h3 style="margin:0">Maschinenstunden</h3><select id="year" style="width:auto"></select></div>
+        <div id="work" style="margin-top:8px"></div>
+        <div class="mut">Offene Arbeiten aller Schläge. Schätzwerte ohne Wege, Nachfüllen und Wetter. Werte je Arbeitsgang änderst du im Arbeitsplan eines Schlags (Klick auf die Stunden).</div></div>
+      <div class="card"><h3>Je Schlag</h3><div id="workFields"></div></div>
+    </section>
+    <!-- HILFE -->
+    <section id="tab-help" hidden>
+      <div class="card"><h3>So geht’s</h3>
+        <ol style="padding-left:18px;margin:4px 0">
+          <li><b>Betrieb</b>: Bundesland und Betriebsangaben eintragen.</li>
+          <li><b>Hofstelle setzen</b> und den Ort über die Suche finden.</li>
+          <li><b>Schlag einzeichnen</b>: Eckpunkte auf der Karte anklicken, zum Abschluss den ersten Punkt erneut anklicken (oder doppelklicken). Satellitenbild über das Ebenen-Symbol rechts oben.</li>
+          <li>Im Schlag unter <b>Plan</b> Vorfrucht und Kultur wählen. Alles wird sofort gespeichert.</li>
+          <li>Unter <b>Empfehlung</b> den Standort beschreiben – das Programm bewertet alle Kulturen mit Begründung und Nachteilen.</li>
+          <li>Unter <b>Boden</b> die Bodenprobe aus dem Laborbericht eintragen; sie steuert Kalk- und Grunddüngung.</li>
+          <li>Erledigte Arbeiten im Arbeitsplan abhaken. <b>Arbeitszeit</b> zeigt die Maschinenstunden je Monat.</li>
+        </ol></div>
+      <div class="card"><h3>Gut zu wissen</h3>
+        <ul style="padding-left:18px;margin:4px 0">
+          <li>Der Planer läuft komplett im Browser – ohne Server und ohne Python. Die Daten bleiben auf diesem Gerät (im Browser-Speicher und, wenn eingerichtet, in deiner Datendatei). Internet braucht es nur für Kartenbilder, Ortssuche und Klimawerte.</li>
+          <li><b>Wichtig:</b> „Browserdaten löschen“ (Cookies und Websitedaten) entfernt auch die Planer-Daten im Browser. Lege deshalb unter <b>Betrieb</b> eine Datendatei an oder lade regelmäßig eine Sicherung herunter.</li>
+          <li>Auf einen anderen PC umziehen: Sicherung herunterladen und dort unter Betrieb → „Sicherung einspielen“ – oder dieselbe Datendatei (z. B. im OneDrive-Ordner) öffnen.</li>
+          <li>Termine, Pausen und Bewertungen sind Richtwerte für Mitteleuropa – keine Beratung und keine Düngebedarfsermittlung.</li>
+          <li>Tastatur: <b>Esc</b> bricht Zeichnen und Dialoge ab.</li>
+        </ul></div>
+      <div class="card"><h3>Über</h3><div id="about" class="mut"></div></div>
+    </section>
+  </main>
+</div>
+<dialog id="dlg"></dialog>
+<div id="toasts"></div>
+<input type="file" id="fileIn" hidden>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/leaflet-draw/leaflet.draw.js"></script>
+<script src="vendor/proj4/proj4.js"></script>
+<script src="vendor/shpjs/shp.min.js"></script>
+<script src="js/util.js"></script>
+<script src="js/data.js"></script>
+<script src="js/version.js"></script>
+<script src="js/crops.js"></script>
+<script src="js/planner.js"></script>
+<script src="js/grassland.js"></script>
+<script src="js/regions.js"></script>
+<script src="js/workload.js"></script>
+<script src="js/advisor.js"></script>
+<script src="js/geo.js"></script>
+<script src="js/store.js"></script>
+<script src="js/api.js"></script>
+<script src="js/demo.js"></script>
+<script src="js/persist.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

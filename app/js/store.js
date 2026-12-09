@@ -1,0 +1,376 @@
+/* Datenhaltung und Service-Funktionen für die Oberfläche (Port von ffk/store.py).
+   Die Daten liegen im Speicher; `onSave(data)` schreibt sie weg (Browser-Speicher, Datendatei). */
+(function (G) {
+  'use strict';
+  const FFK = G.FFK;
+  const U = FFK.util, VE = FFK.ValueError;
+  const { CROPS, GROUP_NAMES } = FFK.crops;
+  const P = FFK.planner, GR = FFK.grassland, A = FFK.advisor, R = FFK.regions, W = FFK.workload, GEO = FFK.geo;
+
+  const SOIL_TYPES = A.SOIL_ORDER.slice();
+  const FARM_FLAGS = ['eco', 'biogas', 'forage', 'c_beet', 'c_potato', 'c_veg'];
+  const N_LIMIT = 170;
+
+  function num(v, lo, hi, what) {
+    if (v === null || v === undefined || v === '') return null;
+    let x;
+    try { x = U.pyFloat(U.pyStr(v).replace(/,/g, '.')); } catch (e) { throw new VE(`${what}: keine Zahl`); }
+    if (!(lo <= x && x <= hi) || x !== x) throw new VE(`${what}: Wert außerhalb ${lo}–${hi}`);
+    return x;
+  }
+  const get = (o, k, def) => U.has(o, k) ? o[k] : def;
+  const str = (v, n) => U.pyStr(v).slice(0, n);
+
+  function cleanSample(b) {
+    let d;
+    try { d = U.fromIso(U.pyStr(get(b, 'date', ''))); } catch (e) { throw new VE('Datum der Probe fehlt oder ist ungültig'); }
+    if (d > U.today()) throw new VE('Das Datum der Probe liegt in der Zukunft');
+    const s = {
+      date: U.iso(d), lab: str(get(b, 'lab', ''), 80), soil_type: str(get(b, 'soil_type', ''), 40),
+      ph: num(b.ph, 3, 9, 'pH'), humus: num(b.humus, 0, 100, 'Humus'),
+      lime_need: num(b.lime_need, 0, 300, 'Kalkbedarf'),
+      p_val: num(b.p_val, 0, 1000, 'P-Gehalt'), k_val: num(b.k_val, 0, 1000, 'K-Gehalt'),
+      mg_val: num(b.mg_val, 0, 1000, 'Mg-Gehalt'), note: str(get(b, 'note', ''), 200),
+    };
+    for (const k of ['p', 'k', 'mg']) {
+      const c = U.truthy(b[k + '_class']) ? U.pyStr(b[k + '_class']).toUpperCase() : '';
+      if (c && !U.has(P.CLASS_TXT, c)) throw new VE('Gehaltsklasse muss A–E sein');
+      s[k + '_class'] = c || null;
+    }
+    return s;
+  }
+
+  function cleanSettings(b, old) {
+    const land = U.pyStr(get(b, 'land', get(old, 'land', '')));
+    if (land && !U.has(R.LAENDER, land)) throw new VE('Unbekanntes Bundesland');
+    const shift = {};
+    for (const k of ['shift_start', 'shift_end', 'red_start', 'red_end']) {
+      const v = get(b, k, get(old, k, ''));
+      const raw = (U.truthy(v) ? U.pyStr(v) : '').trim();
+      const md = raw ? R.parseMd(raw) : null;
+      if (raw && md === null) throw new VE('Sperrfristverschiebung: Datum als TT.MM. angeben');
+      shift[k] = md ? `${String(md[0]).padStart(2, '0')}-${String(md[1]).padStart(2, '0')}` : '';
+    }
+    const animals = [];
+    const src = get(b, 'animals', get(old, 'animals', []));
+    for (const a of (Array.isArray(src) ? src : []).slice(0, 30)) {
+      if (!U.isObj(a)) continue;
+      const name = U.pyStr(get(a, 'name', '')).trim().slice(0, 40);
+      if (!name) continue;
+      animals.push({ name, count: num(a.count, 0, 1000000, 'Anzahl') || 0, n_per_animal: num(a.n_per_animal, 0, 5000, 'kg N je Tier und Jahr') || 0 });
+    }
+    const out = { land, ...shift };
+    for (const k of FARM_FLAGS) out[k] = U.truthy(get(b, k, get(old, k, false)));
+    out.animals_enabled = U.truthy(get(b, 'animals_enabled', get(old, 'animals_enabled', false)));
+    out.animals = animals;
+    return out;
+  }
+
+  function newId() {
+    const a = new Uint8Array(5);
+    (G.crypto && G.crypto.getRandomValues ? G.crypto.getRandomValues(a) : a.forEach((_, i) => { a[i] = Math.floor(Math.random() * 256); }));
+    return Array.from(a, x => x.toString(16).padStart(2, '0')).join('');
+  }
+
+  function checkData(data) {
+    if (!U.isObj(data) || !Array.isArray(data.fields)) throw new VE('Keine gültige Sicherung des Fruchtfolge-Planers');
+    for (const f of data.fields) {
+      if (!U.isObj(f) || !['id', 'name', 'area_ha', 'geometry'].every(k => U.has(f, k))) throw new VE('Sicherung enthält ungültige Schläge');
+    }
+    return { fields: data.fields, farm: U.has(data, 'farm') ? data.farm : null, settings: U.truthy(data.settings) ? data.settings : {} };
+  }
+
+  class Store {
+    constructor(data, onSave) {
+      this.data = { fields: [], farm: null, settings: {} };
+      if (U.isObj(data)) Object.assign(this.data, data);
+      if (!Array.isArray(this.data.fields)) this.data.fields = [];
+      this.onSave = onSave || null;
+    }
+    save() { if (this.onSave) this.onSave(this.data); }
+
+    exportJson() { return JSON.stringify(this.data, null, 1); }
+    replace(data) {
+      const clean = checkData(data);
+      this.data = clean;
+      this.save();
+      return clean.fields.length;
+    }
+
+    /* --- Hofstelle --- */
+    setFarm(name, lat, lon) {
+      lat = num(lat, -90, 90, 'Breite');
+      lon = num(lon, -180, 180, 'Länge');
+      if (lat === null || lon === null) throw new VE('Position fehlt');
+      this.data.farm = { name: U.pyStr(U.truthy(name) ? name : 'Hofstelle').slice(0, 80), lat, lon };
+      this.save();
+      return this.data.farm;
+    }
+
+    /* --- Betrieb --- */
+    settings() {
+      const st = cleanSettings({}, this.data.settings || {});
+      const totalN = st.animals_enabled ? st.animals.reduce((s, a) => s + a.count * a.n_per_animal, 0) : 0;
+      const lf = this.data.fields.reduce((s, f) => s + f.area_ha, 0);
+      const perHa = lf ? totalN / lf : null;
+      st.herd = { total_n: U.round(totalN), lf_ha: U.round(lf, 2), n_per_ha: perHa !== null ? U.round(perHa, 1) : null,
+        limit: N_LIMIT, over: !!(perHa !== null && perHa > N_LIMIT) };
+      return st;
+    }
+    setSettings(body) {
+      this.data.settings = cleanSettings(body, this.data.settings || {});
+      this.save();
+      return this.settings();
+    }
+    setFlags(fid, red) {
+      const f = this.field(fid);
+      if (!f) return false;
+      f.red = U.truthy(red);
+      this.save();
+      return true;
+    }
+    annotated(f, plan) {
+      const cycles = this.cyclesOf(f, plan);
+      const st = cleanSettings({}, this.data.settings || {});
+      const red = U.truthy(f.red);
+      const a = R.parseMd(st[red ? 'red_start' : 'shift_start']), b = R.parseMd(st[red ? 'red_end' : 'shift_end']);
+      const shift = a && b ? { start: a, end: b } : null;
+      R.annotate(cycles, f.kind || 'acker', red, shift, st.land);
+      return cycles;
+    }
+
+    /* --- Felder --- */
+    field(fid) { return this.data.fields.find(f => f.id === fid) || null; }
+    newField(name, area, geometry) { return { id: newId(), name, area_ha: area, geometry, kind: 'acker', plan: null, soil: [] }; }
+    addFields(fields) {
+      for (const f of fields) this.data.fields.push(this.newField(f.name, f.area_ha, f.geometry));
+      this.save();
+      return fields.length;
+    }
+    addDrawn(name, geometry) {
+      const g = GEO.cleanGeometry(geometry);
+      const f = this.newField(U.pyStr(name).trim().slice(0, 80) || `Feld ${this.data.fields.length + 1}`, GEO.areaOf(g), g);
+      this.data.fields.push(f);
+      this.save();
+      return { id: f.id, area_ha: f.area_ha };
+    }
+    setGeometry(fid, geometry) {
+      const g = GEO.cleanGeometry(geometry);
+      const f = this.field(fid);
+      if (!f) return null;
+      f.geometry = g;
+      f.area_ha = GEO.areaOf(g);
+      this.save();
+      return f.area_ha;
+    }
+    deleteField(fid) {
+      const before = this.data.fields.length;
+      this.data.fields = this.data.fields.filter(f => f.id !== fid);
+      this.save();
+      return this.data.fields.length < before;
+    }
+    renameField(fid, name, area) {
+      const f = this.field(fid);
+      if (!f) return false;
+      f.name = U.pyStr(name).slice(0, 80) || f.name;
+      if (area !== null && area !== undefined && area !== '') {
+        const x = W.toFloat(area);
+        if (x > 0 && x < 100000) f.area_ha = x;
+      }
+      this.save();
+      return true;
+    }
+    setKind(fid, kind) {
+      if (kind !== 'acker' && kind !== 'gruenland') throw new VE('Unbekannte Nutzung');
+      const f = this.field(fid);
+      if (!f) return false;
+      if ((f.kind || 'acker') !== kind) {
+        f.kind = kind;
+        f.plan = null;
+        this.save();
+      }
+      return true;
+    }
+
+    /* --- Bodenproben --- */
+    addSample(fid, body) {
+      const s = cleanSample(body);
+      const f = this.field(fid);
+      if (!f) return false;
+      if (!Array.isArray(f.soil)) f.soil = [];
+      f.soil.push(s);
+      f.soil.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      this.save();
+      return true;
+    }
+    deleteSample(fid, index) {
+      const f = this.field(fid);
+      if (!f || !(index >= 0 && index < (f.soil || []).length)) return false;
+      f.soil.splice(index, 1);
+      this.save();
+      return true;
+    }
+
+    /* --- Standort und Empfehlung --- */
+    setSite(fid, body) {
+      const s = A.cleanSite(body);
+      const f = this.field(fid);
+      if (!f) return null;
+      f.site = s;
+      this.save();
+      return s;
+    }
+    farmFlags() {
+      const st = cleanSettings({}, this.data.settings || {});
+      const o = {};
+      for (const k of FARM_FLAGS) o[k] = st[k];
+      return o;
+    }
+    hasSite(f) {
+      const s = f.site || {};
+      return Object.values(s).some(v => !(v === null || v === undefined || v === '' || v === false || v === 0));
+    }
+    recommendation(fid, body) {
+      body = body || {};
+      const f = this.field(fid);
+      if (!f) return null;
+      if ((f.kind || 'acker') !== 'acker') throw new VE('Empfehlung nur für Ackerflächen (Dauergrünland hat keine Fruchtfolge)');
+      if (U.has(body, 'site')) this.setSite(fid, body.site || {});
+      const plan = P.planFrom(Object.assign({}, f.plan || {}, body.plan || {}));
+      plan.soil = this.latestSoil(f);
+      let slot = Math.max(0, Math.min(3, U.pyInt(U.truthy(body.slot) ? body.slot : 0)));
+      slot = Math.min(slot, plan.rotation.length + 1);
+      return A.recommend(plan, f.site, this.farmFlags(), U.truthy(f.red), slot, plan.soil);
+    }
+    latestSoil(f) { const s = f.soil || []; return s.length ? s[s.length - 1] : null; }
+
+    /* --- Pläne --- */
+    planOf(f) {
+      if (!U.truthy(f.plan)) return null;
+      const plan = f.kind === 'gruenland' ? GR.grassFrom(f.plan) : P.planFrom(f.plan);
+      plan.soil = this.latestSoil(f);
+      return plan;
+    }
+    cyclesOf(f, plan) { return f.kind === 'gruenland' ? GR.projectGrass(plan) : P.project(plan); }
+    setPlan(fid, body) {
+      const f = this.field(fid);
+      if (!f) return null;
+      const old = f.plan || {};
+      let plan, json;
+      if (f.kind === 'gruenland') {
+        plan = GR.grassFrom(Object.assign({}, old, body));
+        if (old.year !== plan.year && !U.has(body, 'progress')) plan.progress = {};
+        json = GR.grassJson(plan);
+      } else {
+        plan = P.planFrom(Object.assign({}, old, body));
+        const same = old.target === plan.target && (old.previous === undefined ? null : old.previous) === plan.previous && old.start === U.iso(plan.start);
+        if (!same && !U.has(body, 'progress')) plan.progress = {};
+        json = P.planJson(plan);
+      }
+      f.plan = json;
+      this.save();
+      return plan;
+    }
+    mark(fid, taskId, done, skipped) {
+      const f = this.field(fid);
+      if (!f || !U.truthy(f.plan)) return false;
+      if (!U.isObj(f.plan.progress)) f.plan.progress = {};
+      const p = f.plan.progress;
+      if (!U.isObj(p[taskId])) p[taskId] = {};
+      const e = p[taskId];
+      if (done !== null && done !== undefined) {
+        e.done = U.truthy(done);
+        e.done_at = U.truthy(done) ? U.iso(U.today()) : null;
+        if (U.truthy(done)) e.skipped = false;
+      }
+      if (skipped !== null && skipped !== undefined) {
+        e.skipped = U.truthy(skipped);
+        if (U.truthy(skipped)) e.done = false;
+      }
+      this.save();
+      return true;
+    }
+    setMachine(fid, taskId, v) {
+      if (!W.valid(v)) return false;
+      const f = this.field(fid);
+      if (!f || !U.truthy(f.plan)) return false;
+      if (!U.isObj(f.plan.machines)) f.plan.machines = {};
+      f.plan.machines[taskId] = { width: W.toFloat(v.width), speed: W.toFloat(v.speed), efficiency: W.toFloat(v.efficiency) };
+      this.save();
+      return true;
+    }
+
+    /* --- Ausgabe --- */
+    overview() {
+      const farm = this.data.farm;
+      return this.data.fields.map(f => {
+        const plan = this.planOf(f);
+        const kind = f.kind || 'acker';
+        const [lon, lat] = GEO.centroid(f.geometry);
+        return { id: f.id, name: f.name, area_ha: f.area_ha, geometry: f.geometry, kind,
+          target: plan ? (kind === 'acker' ? plan.target : 'GRUENLAND') : null,
+          has_site: this.hasSite(f),
+          km: farm ? U.round(GEO.km(farm.lon, farm.lat, lon, lat), 1) : null };
+      });
+    }
+    detail(fid) {
+      const f = this.field(fid);
+      if (!f) return null;
+      const plan = this.planOf(f);
+      const kind = f.kind || 'acker';
+      const res = { id: f.id, name: f.name, area_ha: f.area_ha, kind, red: U.truthy(f.red), site: f.site || {},
+        plan: f.plan === undefined ? null : f.plan, soil: f.soil || [], cycles: [] };
+      if (plan) {
+        const grass = kind === 'gruenland';
+        for (const c of this.annotated(f, plan)) {
+          const tasks = c.tasks.map(t => {
+            const j = P.taskJson(t);
+            const v = W.machineValues(plan, t);
+            j.machine = v;
+            j.hours = v && f.area_ha ? U.round(W.hours(f.area_ha, v), 2) : null;
+            return j;
+          });
+          const title = grass ? `Dauergrünland – ${GR.USES[plan.use]}` : CROPS[c.crop].title;
+          res.cycles.push({ crop: c.crop, title, year: c.year, score: c.score, reasons: c.reasons, warnings: c.warnings, tasks, forecast: c.forecast });
+        }
+      }
+      return res;
+    }
+    suggestion(fid, count) {
+      const f = this.field(fid);
+      const plan = f && (f.kind || 'acker') === 'acker' ? this.planOf(f) : null;
+      if (!plan) return null;
+      if (this.hasSite(f)) {
+        const [site] = A.effectiveSite(f.site, plan.soil);
+        return P.suggest(plan, count, A.scorerFor(site, this.farmFlags(), U.truthy(f.red)));
+      }
+      return P.suggest(plan, count);
+    }
+    workload(year) {
+      const months = {};
+      for (let m = 1; m <= 12; m++) months[m] = 0;
+      const fields = [];
+      for (const f of this.data.fields) {
+        const plan = this.planOf(f);
+        if (!plan) continue;
+        const m = W.monthly(plan, f.area_ha, year, this.cyclesOf(f, plan));
+        const r = {};
+        for (const k of Object.keys(m)) { r[k] = U.round(m[k], 1); months[k] += m[k]; }
+        fields.push({ id: f.id, name: f.name, months: r });
+      }
+      const out = {};
+      for (const k of Object.keys(months)) out[k] = U.round(months[k], 1);
+      return { year, months: out, fields };
+    }
+  }
+
+  function catalog() {
+    return {
+      crops: Object.values(CROPS).map(c => ({ name: c.name, title: c.title, group: U.has(GROUP_NAMES, c.group) ? GROUP_NAMES[c.group] : c.group })),
+      tillage: P.TILLAGE, work_choices: P.WORK_CHOICES.slice(), soil_types: SOIL_TYPES, classes: P.CLASS_TXT,
+      grass_use: GR.USES, grass_product: GR.PRODUCTS, regions: R.info(),
+    };
+  }
+
+  FFK.store = { Store, catalog, cleanSample, cleanSettings, checkData, SOIL_TYPES, FARM_FLAGS, N_LIMIT };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

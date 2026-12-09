@@ -1,0 +1,189 @@
+/* Prüft den JavaScript-Rechenkern gegen die Python-Referenz (tests/reference.json.gz).
+   Aufruf: node tests/run_tests.js */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const APP = path.join(__dirname, '..', 'app', 'js');
+const CORE = ['util.js', 'data.js', 'crops.js', 'planner.js', 'grassland.js', 'regions.js', 'workload.js', 'advisor.js', 'geo.js', 'store.js', 'api.js', 'demo.js'];
+function loadCore(withProj4) {
+  const ctx = { console, URLSearchParams, Uint8Array, Math, Date, JSON, crypto: require('crypto').webcrypto };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  if (withProj4) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'vendor', 'proj4', 'proj4.js'), 'utf8'), ctx);
+  for (const f of CORE) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf8'), ctx, { filename: f });
+  return ctx.FFK;
+}
+const FFK = loadCore(false);
+const norm = x => JSON.parse(JSON.stringify(x));
+
+let failures = 0, checks = 0;
+function same(actual, expected, what) {
+  checks++;
+  try {
+    assert.deepStrictEqual(norm(actual), norm(expected));
+  } catch (e) {
+    failures++;
+    if (failures <= 8) {
+      console.log(`\n✗ ${what}`);
+      const a = JSON.stringify(norm(actual)), b = JSON.stringify(norm(expected));
+      let i = 0;
+      while (i < a.length && a[i] === b[i]) i++;
+      console.log('  JS    : …' + a.slice(Math.max(0, i - 160), i + 200));
+      console.log('  Python: …' + b.slice(Math.max(0, i - 160), i + 200));
+    }
+  }
+}
+
+const ref = JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(__dirname, 'reference.json.gz'))).toString('utf8'));
+
+/* 1) Szenarien über den Store */
+ref.cases.forEach((c, i) => {
+  const st = new FFK.store.Store(JSON.parse(JSON.stringify(c.data)));
+  same(st.overview(), c.out.overview, `Fall ${i}: Schlagliste`);
+  same(st.settings(), c.out.settings, `Fall ${i}: Betriebseinstellungen`);
+  same(st.detail(c.fid), c.out.detail, `Fall ${i}: Arbeitsplan`);
+  if (!c.grass) {
+    same(st.suggestion(c.fid, c.out.suggest_count), c.out.suggestion, `Fall ${i}: Vorschlag`);
+    same(st.recommendation(c.fid, { slot: c.out.slot }), c.out.recommend, `Fall ${i}: Empfehlung (Position ${c.out.slot})`);
+  }
+  same(st.workload(c.out.workload_year), c.out.workload, `Fall ${i}: Arbeitszeit`);
+});
+
+/* 2) Einzelfunktionen */
+const U = FFK.util;
+for (const [s, exp] of ref.units.parse_md) same(FFK.regions.parseMd(s), exp, `parse_md(${JSON.stringify(s)})`);
+const errOr = fn => { try { return { ok: fn() }; } catch (e) { return { error: e.message }; } };
+for (const [b, exp] of ref.units.clean_settings) same(errOr(() => FFK.store.cleanSettings(b, {})), exp, `clean_settings(${JSON.stringify(b)})`);
+for (const [b, exp] of ref.units.clean_sample) same(errOr(() => FFK.store.cleanSample(b)), exp, `clean_sample(${JSON.stringify(b)})`);
+for (const [b, exp] of ref.units.clean_site) same(errOr(() => FFK.advisor.cleanSite(b)), exp, `clean_site(${JSON.stringify(b)})`);
+for (const [x, d, exp] of ref.units.fmt) same(U.fmtDe(x, d), exp, `_fmt(${x}, ${d})`);
+for (const [x, d, exp] of ref.units.round) same(U.round(x, d), exp, `round(${x}, ${d})`);
+
+console.log(`\nReferenzvergleich: ${checks - failures}/${checks} Prüfungen identisch mit Python.`);
+
+/* 3) Eigene Tests für die Browser-Version */
+const own = [];
+const test = (name, fn) => own.push([name, fn]);
+
+test('API: Schlag zeichnen, planen, Empfehlung, Arbeitsplan, Löschen', async () => {
+  const st = new FFK.store.Store(null);
+  let saves = 0;
+  st.onSave = () => saves++;
+  const api = FFK.api.create(st);
+  const call = async (m, p, b) => { const r = await api.request(m, p, b); return r; };
+  const geom = { type: 'Polygon', coordinates: [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207]]] };
+  let r = await call('POST', '/api/fields', { name: 'Am Hohlweg', geometry: geom });
+  assert.strictEqual(r.status, 200);
+  const id = r.body.id;
+  assert.ok(r.body.area_ha > 50 && r.body.area_ha < 60, 'Fläche plausibel: ' + r.body.area_ha);
+  r = await call('POST', `/api/fields/${id}/plan`, { previous: 'CANOLA', target: 'WHEAT', start: '2026-07-25', rotation: ['SUGARBEET'] });
+  assert.strictEqual(r.status, 200);
+  r = await call('GET', `/api/fields/${id}`);
+  assert.strictEqual(r.body.cycles.length, 2);
+  assert.strictEqual(r.body.cycles[0].score, 90);
+  r = await call('POST', `/api/fields/${id}/recommend`, { site: { soil_type: 'Lehm', ackerzahl: 70, precip: 650 }, slot: 0 });
+  assert.strictEqual(r.status, 200);
+  assert.ok(r.body.items.length > 20);
+  r = await call('GET', `/api/fields/${id}/suggest?count=3`);
+  assert.strictEqual(r.body.rotation.length, 3);
+  const task = (await call('GET', `/api/fields/${id}`)).body.cycles[0].tasks[0];
+  r = await call('POST', `/api/fields/${id}/task`, { task_id: task.id, done: true });
+  assert.strictEqual(r.status, 200);
+  r = await call('GET', `/api/fields/${id}`);
+  assert.strictEqual(r.body.cycles[0].tasks.find(t => t.id === task.id).done, true);
+  r = await call('POST', `/api/fields/${id}/machine`, { task_id: task.id, width: 0, speed: 1, efficiency: 50 });
+  assert.strictEqual(r.status, 400);
+  r = await call('GET', '/api/workload?year=2026');
+  assert.strictEqual(r.status, 200);
+  r = await call('DELETE', `/api/fields/${id}`);
+  assert.strictEqual(r.body.ok, true);
+  r = await call('GET', `/api/fields/${id}`);
+  assert.strictEqual(r.status, 404);
+  assert.ok(saves >= 5);
+});
+
+test('API: Fehler werden als Meldung zurückgegeben', async () => {
+  const api = FFK.api.create(new FFK.store.Store(null));
+  let r = await api.request('POST', '/api/fields', { name: 'x', geometry: { type: 'Point', coordinates: [1, 2] } });
+  assert.strictEqual(r.status, 400);
+  assert.strictEqual(r.body.error, 'Es wird ein Polygon erwartet.');
+  r = await api.request('POST', '/api/settings', { land: 'XX' });
+  assert.strictEqual(r.body.error, 'Unbekanntes Bundesland');
+  r = await api.request('POST', '/api/restore', { foo: 1 });
+  assert.strictEqual(r.body.error, 'Keine gültige Sicherung des Fruchtfolge-Planers');
+  r = await api.request('GET', '/api/gibtsnicht');
+  assert.strictEqual(r.status, 404);
+});
+
+test('Sicherung einspielen ersetzt alle Daten', async () => {
+  const st = new FFK.store.Store(null);
+  const api = FFK.api.create(st);
+  const r = await api.request('POST', '/api/restore', { fields: [{ id: 'a1', name: 'A', area_ha: 1, geometry: { type: 'Polygon', coordinates: [[[9, 50], [9.001, 50], [9.001, 50.001], [9, 50]]] } }], settings: { land: 'BY' } });
+  assert.strictEqual(r.body.fields, 1);
+  assert.strictEqual(st.settings().land, 'BY');
+});
+
+test('Flächenberechnung mit EPSG:3035 (proj4) nahe der Näherung', () => {
+  const F2 = loadCore(true);
+  const g = { type: 'Polygon', coordinates: [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207], [9.5, 50.2]]] };
+  const exact = F2.geo.areaOf(g), approx = F2.geo.areaOf(g, { approx: true });
+  assert.ok(Math.abs(exact - approx) / exact < 0.005, `${exact} vs ${approx}`);
+});
+
+test('GeoJSON-Import in UTM (EPSG:25832) wird nach WGS84 umgerechnet', () => {
+  const F2 = loadCore(true);
+  const data = { type: 'FeatureCollection', crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::25832' } },
+    features: [{ type: 'Feature', properties: { SCHLAG_BEZ: 'Großer Acker' },
+      geometry: { type: 'Polygon', coordinates: [[[500000, 5560000], [500300, 5560000], [500300, 5560200], [500000, 5560200], [500000, 5560000]]] } }] };
+  const feats = F2.geo.featuresFromGeoJSON(data);
+  const [g, props, tf] = feats[0];
+  const w = F2.geo.mapGeom(g, tf);
+  assert.ok(F2.geo.looksWgs84(w));
+  const ha = F2.geo.areaOf(w);
+  assert.ok(Math.abs(ha - 6) < 0.05, 'Fläche ≈ 6 ha: ' + ha);
+  assert.strictEqual(F2.geo.pickName(props, null, 1), 'Großer Acker');
+});
+
+test('Beispielbetrieb lässt sich zu jedem Datum aufbauen und einspielen', async () => {
+  const F2 = loadCore(true), U2 = F2.util;
+  /* Bodenproben dürfen nicht in der Zukunft liegen: geprüft werden Stichtage bis heute. */
+  const now = U2.today();
+  for (let y = U2.year(now) - 3; y <= U2.year(now); y++) for (let m = 1; m <= 12; m += 1) {
+    const day = U2.date(y, m, 15);
+    if (day > now) continue;
+    const data = F2.demo.build(day);
+    assert.strictEqual(data.fields.length, 6);
+    const st = new F2.store.Store(null), api = F2.api.create(st, {});
+    const r = await api.request('POST', '/api/restore', data);
+    assert.strictEqual(r.status, 200);
+    for (const f of st.data.fields) {
+      const d = await api.request('GET', '/api/fields/' + f.id);
+      assert.strictEqual(d.status, 200);
+      assert.ok(d.body.cycles.length >= 2, f.name);
+      assert.ok(f.area_ha > 1 && f.area_ha < 40, f.name + ' ' + f.area_ha);
+      if (f.kind !== 'gruenland') assert.strictEqual((await api.request('POST', '/api/fields/' + f.id + '/recommend', {})).status, 200);
+    }
+    assert.strictEqual((await api.request('GET', '/api/workload?year=' + y)).status, 200);
+  }
+});
+
+test('Datumsrechnung über Monats- und Jahresgrenzen', () => {
+  const d = U.date(2024, 2, 28);
+  assert.strictEqual(U.iso(d + 1), '2024-02-29');
+  assert.strictEqual(U.iso(d + 2), '2024-03-01');
+  assert.strictEqual(U.iso(U.date(2025, 12, 31) + 1), '2026-01-01');
+  assert.throws(() => U.fromIso('2025-02-29'));
+  assert.strictEqual(FFK.planner.nextWindow([9, 10], U.date(2025, 8, 20), 5).map(U.iso).join(), '2025-09-03,2025-10-31');
+});
+
+(async () => {
+  let bad = 0;
+  for (const [name, fn] of own) {
+    try { await fn(); console.log('✓ ' + name); } catch (e) { bad++; console.log('✗ ' + name + '\n  ' + (e.stack || e).toString().split('\n').slice(0, 4).join('\n  ')); }
+  }
+  console.log(`Eigene Tests: ${own.length - bad}/${own.length} bestanden.`);
+  process.exit(failures || bad ? 1 : 0);
+})();

@@ -1,0 +1,15 @@
+{
+  "name": "Fruchtfolge-Planer",
+  "short_name": "Fruchtfolge",
+  "description": "Fruchtfolge, Arbeitsplan und standortbezogene Kulturempfehlung für Ackerschläge",
+  "lang": "de",
+  "start_url": "index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f3ee",
+  "theme_color": "#2f6b3a",
+  "icons": [
+    {"src": "icon.svg", "sizes": "any", "type": "image/svg+xml"},
+    {"src": "icon.png", "sizes": "256x256", "type": "image/png"}
+  ]
+}
