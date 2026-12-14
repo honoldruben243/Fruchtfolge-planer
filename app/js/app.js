@@ -18,7 +18,12 @@ const post=(p,b)=>api(p,{method:'POST',body:b});
 function toast(msg,err){const t=document.createElement('div');t.className='toast'+(err?' err':'');t.textContent=msg;$('toasts').appendChild(t);setTimeout(()=>t.remove(),err?6000:3200)}
 function fail(e){toast(e.message||String(e),true)}
 let saveTimer;
-function saved(){$('saveState').textContent='✓ gespeichert';clearTimeout(saveTimer);saveTimer=setTimeout(()=>$('saveState').textContent='',2500)}
+const fmtStamp=(s,sec)=>s?new Date(s).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',...(sec?{second:'2-digit'}:{})})+' Uhr':'unbekannt';
+function renderLastSaved(){
+  const el=$('lastSaved');if(!el||!STORE)return;const m=FFK.persist.modified(STORE.data),st=FFK.persist.status();
+  el.innerHTML=m?`Zuletzt gespeichert: <b>${fmtStamp(m)}</b>${st.linked&&st.permission==='granted'?` · auch in „${esc(st.name)}“`:''}`:'Noch nichts gespeichert.';
+}
+function saved(){renderLastSaved();$('saveState').textContent='✓ gespeichert';clearTimeout(saveTimer);saveTimer=setTimeout(()=>$('saveState').textContent='',2500)}
 function sel(id,opts,cur,attrs=''){return `<select id="${id}" ${attrs}>${opts.map(([v,t])=>`<option value="${esc(v)}"${String(v)===String(cur??'')?' selected':''}>${esc(t)}</option>`).join('')}</select>`}
 function chk(id,label,on,help){return `<label class="c"><input type="checkbox" id="${id}"${on?' checked':''}> ${label}${help?` <span class="help" title="${esc(help)}">?</span>`:''}</label>`}
 const help=t=>`<span class="help" title="${esc(t)}">?</span>`;
@@ -227,12 +232,22 @@ $('csvBtn').onclick=async()=>{
   }catch(e){fail(e)}
 };
 $('flKind').onclick=e=>{const b=e.target.closest('button');if(!b)return;$('flKind').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));drawList()};
+/* Schutz beim Laden einer Datei/Sicherung: Ist der Browser-Stand neuer, wird nachgefragt. */
+function isOlder(data){
+  const cur=FFK.persist.modified(STORE.data),inc=FFK.persist.modified(data);
+  return !!(STORE.data.fields.length&&cur&&(!inc||inc<cur));
+}
+const stampRows=(data,src)=>`<br><br>Browser: <b>${fmtStamp(FFK.persist.modified(STORE.data),1)}</b><br>${src}: <b>${fmtStamp(FFK.persist.modified(data),1)}</b>`;
+const olderText=(data,src)=>`Im Browser ist ein <b>neuerer Stand</b> als in der ${src}. Beim Laden gehen die neueren Änderungen verloren (der Browser-Stand wird vorher gesichert).`+stampRows(data,src);
+async function okToLoad(data,src){
+  return !isOlder(data)||confirmDlg(`Älteren Stand laden?`,olderText(data,src),'Trotzdem laden',true);
+}
 async function migrate(){
   const v=await dialog({title:'Daten übernehmen',text:`Wähle die Datei mit deinen bisherigen Daten:<br>• <b>frühere Version 1.x</b>: Benutzerordner → <b>FruchtfolgePlaner</b> → <b>daten.json</b><br>• <b>anderer PC</b>: eine heruntergeladene Sicherung (fruchtfolge-sicherung-….json) oder deine Datendatei`+
     (FFK.persist.fileSupported?'<br><br>Tipp: Unter <b>Betrieb → Datendatei auf dem PC → „Vorhandene Datendatei öffnen“</b> wird die Datei zusätzlich als Datendatei weiterverwendet.':''),
     fields:[{id:'file',label:'Datei',type:'file',accept:'.json',required:true}],ok:'Übernehmen'});
   if(!v)return;
-  try{const data=JSON.parse(await v.file.text());const r=await post('/api/restore',data);toast(`Übernommen: ${r.fields} Schläge`);await reloadAll()}
+  try{const data=JSON.parse(await v.file.text());if(!await okToLoad(data,'Datei'))return;const r=await post('/api/restore',data);toast(`Übernommen: ${r.fields} Schläge`);await reloadAll()}
   catch(e){fail(e instanceof SyntaxError?new Error('Die Datei ist keine gültige Sicherung.'):e)}
 }
 async function loadDemo(){
@@ -584,15 +599,15 @@ async function loadBackups(){
   try{const i=await api('/api/info');
     $('backupList').innerHTML=i.backups.length?`<table>${i.backups.map(b=>`<tr><td>${esc(b.name.replace('daten-','').replace('.json','').replace('-vor-wiederherstellung',' (vor Wiederherstellung)'))}</td><td class="mut">${esc(b.changed)}</td><td><button class="link" data-rb="${esc(b.name)}">wiederherstellen</button></td></tr>`).join('')}</table>`:'<div class="mut">Noch keine Sicherung (entsteht täglich beim ersten Öffnen, sobald Schläge angelegt sind).</div>';
     $('backupList').querySelectorAll('[data-rb]').forEach(b=>b.onclick=async()=>{
-      if(!await confirmDlg('Sicherung wiederherstellen?',`Alle aktuellen Daten werden durch die Sicherung „${esc(b.dataset.rb)}“ ersetzt. Der jetzige Stand wird vorher gesichert.`,'Wiederherstellen',true))return;
-      try{const r=await post('/api/restore-backup',{name:b.dataset.rb});toast(`Wiederhergestellt: ${r.fields} Schläge`);await reloadAll()}catch(e){fail(e)}});
+      try{const data=await FFK.persist.readBackup(b.dataset.rb),old=isOlder(data);
+        if(!await confirmDlg(old?'Älteren Stand wiederherstellen?':'Sicherung wiederherstellen?',old?olderText(data,'Sicherung'):`Alle aktuellen Daten werden durch die Sicherung „${esc(b.dataset.rb)}“ ersetzt. Der jetzige Stand wird vorher gesichert.`+stampRows(data,'Sicherung'),'Wiederherstellen',true))return;const r=await post('/api/restore-backup',{name:b.dataset.rb});toast(`Wiederhergestellt: ${r.fields} Schläge`);await reloadAll()}catch(e){fail(e)}});
   }catch(e){}
 }
 $('restoreBtn').onclick=async()=>{
   const v=await dialog({title:'Sicherung einspielen',text:'Eine zuvor heruntergeladene Sicherungsdatei (.json) auswählen. Alle aktuellen Daten werden ersetzt; der jetzige Stand wird vorher automatisch gesichert.',
     fields:[{id:'file',label:'Sicherungsdatei',type:'file',accept:'.json',required:true}],ok:'Einspielen',danger:true});
   if(!v)return;
-  try{const data=JSON.parse(await v.file.text());const r=await post('/api/restore',data);toast(`Eingespielt: ${r.fields} Schläge`);await reloadAll()}
+  try{const data=JSON.parse(await v.file.text());if(!await okToLoad(data,'Sicherung'))return;const r=await post('/api/restore',data);toast(`Eingespielt: ${r.fields} Schläge`);await reloadAll()}
   catch(e){fail(e instanceof SyntaxError?new Error('Die Datei ist keine gültige Sicherung.'):e)}
 };
 $('exportBtn').onclick=exportData;
@@ -607,7 +622,7 @@ function browserName(){
   return /Edg/.test(b)?'Microsoft Edge':/OPR|Opera/.test(b)?'Opera':/Firefox/.test(b)?'Firefox':/Chrome|Chromium/.test(b)?'Google Chrome':/Safari/.test(b)?'Safari':'diesem Browser'}
 function renderFileCard(){
   const P=FFK.persist,st=P.status(),box=$('fileBox');if(!box)return;
-  $('storeInfo').textContent=`Die Daten liegen im Speicher von ${browserName()} auf diesem Gerät. Öffne den Planer deshalb immer mit demselben Browser (bzw. über das Programmsymbol).`;
+  $('storeInfo').innerHTML=`<div id="lastSaved" style="color:var(--ink);margin-bottom:4px"></div>`+esc(`Die Daten liegen im Speicher von ${browserName()} auf diesem Gerät. Öffne den Planer deshalb immer mit demselben Browser (bzw. über das Programmsymbol).`);renderLastSaved();
   const last=localStorage.getItem('ffk_last_export');
   if(!st.supported){box.innerHTML=`<div class="note">Dieser Browser kann keine Datendatei auf dem PC beschreiben. Die Daten liegen nur im Browser-Speicher – bitte regelmäßig <b>„Sicherung herunterladen“</b> nutzen${last?` (zuletzt am ${fmt(last)})`:''}. Mit Microsoft Edge oder Google Chrome geht es automatisch.</div>`;return}
   if(!st.linked){box.innerHTML=`<div class="mut">Empfohlen: Die Daten zusätzlich in einer Datei auf dem PC speichern (z. B. in „Dokumente“ oder einem OneDrive-Ordner). Jede Änderung wird dann automatisch auch dorthin geschrieben – so gehen die Daten auch beim Löschen der Browserdaten nicht verloren.</div>
@@ -619,18 +634,20 @@ function renderFileCard(){
   const on=(id,fn)=>{if($(id))$(id).onclick=fn};
   on('fileNew',async()=>{try{await P.createFile(STORE.data);toast('Datendatei angelegt – Änderungen werden jetzt automatisch gespeichert.');renderFileCard();renderOnboard();updateFileBanner()}catch(e){if(e.name!=='AbortError')fail(e)}});
   on('fileOpen',async()=>{try{const data=await P.openFile();
-      if(data&&data.fields){if(await confirmDlg('Daten aus der Datei laden?',`Die Datei enthält ${data.fields.length} Schläge. Sollen diese die Daten im Browser ersetzen? Der jetzige Stand wird vorher gesichert.`,'Laden',true)){
+      if(data&&data.fields){const old=isOlder(data);
+        if(await dialog({title:old?'Älteren Stand aus der Datei laden?':'Daten aus der Datei laden?',ok:old?'Trotzdem Datei laden':'Datei laden',cancel:'Browser-Stand behalten',danger:true,
+          text:(old?olderText(data,'Datei'):`Die Datei enthält ${data.fields.length} Schläge. Sollen sie die Daten im Browser ersetzen? Der jetzige Stand wird vorher gesichert.`+stampRows(data,'Datei'))+'<br><br>„Browser-Stand behalten“ überschreibt die Datei mit den Browser-Daten.'})){
         await FFK.persist.backupBeforeRestore(STORE.data);STORE.replace(data);await reloadAll();toast('Daten aus der Datei geladen')}
-        else{STORE.save();toast('Datei verknüpft – sie wird mit den Browser-Daten überschrieben.')}}
-      else{STORE.save();toast('Datei verknüpft')}
+        else{FFK.persist.save(STORE.data,false);toast('Datei verknüpft – sie enthält jetzt den Browser-Stand.')}}
+      else{FFK.persist.save(STORE.data,false);toast('Datei verknüpft')}
       renderFileCard();renderOnboard();updateFileBanner()}catch(e){if(e.name!=='AbortError')fail(e)}});
   on('fileGrant',grantFile);
   on('fileUnlink',async()=>{if(!await confirmDlg('Verknüpfung lösen?','Die Datei bleibt auf dem PC erhalten, wird aber nicht mehr aktualisiert.','Lösen'))return;await P.unlink();renderFileCard();renderOnboard();updateFileBanner()});
 }
 async function grantFile(){
   try{const data=await FFK.persist.reconnect();
-    if(data&&data.fields&&(data.saved_at||'')>(STORE.data.saved_at||'')){STORE.replace(data);await reloadAll();toast('Neuerer Stand aus der Datendatei geladen')}
-    else if(FFK.persist.status().permission==='granted'){STORE.save()}
+    if(data&&data.fields&&(FFK.persist.modified(data)||'')>(FFK.persist.modified(STORE.data)||'')){await FFK.persist.backupBeforeRestore(STORE.data);STORE.replace(data);await reloadAll();toast('Neuerer Stand aus der Datendatei geladen')}
+    else if(FFK.persist.status().permission==='granted'){FFK.persist.save(STORE.data,false)}
     renderFileCard();updateFileBanner()}catch(e){fail(e)}
 }
 function updateFileBanner(){
@@ -678,7 +695,7 @@ FFK.persist.onExternalChange(async()=>{
   /* In einem anderen Fenster des Planers wurde gespeichert: Stand übernehmen. */
   const data=await FFK.persist.load();if(!data)return;STORE.data=data;
   if(mode||$('dlg').open){return}
-  const sel=SEL,sub=SUB;SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(false);
+  renderLastSaved();const sel=SEL,sub=SUB;SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(false);
   if(sel&&STORE.field(sel)){SEL=sel;SUB=sub;await loadDetail(true)}else if(sel){$('backBtn').click()}
 });
 window.addEventListener('beforeunload',e=>{if(FFK.persist.busy()){e.preventDefault();e.returnValue=''}});
@@ -688,7 +705,7 @@ window.addEventListener('beforeunload',e=>{if(FFK.persist.busy()){e.preventDefau
     let data=await FFK.persist.load();
     const fst=await FFK.persist.initFile();
     if(fst.linked&&fst.permission==='granted'){
-      try{const fd=await FFK.persist.readLinked();if(fd&&fd.fields&&(fd.saved_at||'')>((data&&data.saved_at)||'')){data=fd;setTimeout(()=>toast('Neuerer Stand aus der Datendatei geladen'),300)}}
+      try{const fd=await FFK.persist.readLinked();if(fd&&fd.fields&&(FFK.persist.modified(fd)||'')>(FFK.persist.modified(data)||'')){data=fd;setTimeout(()=>toast('Neuerer Stand aus der Datendatei geladen'),300)}}
       catch(e){setTimeout(()=>toast('Datendatei nicht lesbar: '+e.message,true),300)}
     }
     STORE=new FFK.store.Store(data,onSave);API=FFK.api.create(STORE,HOOKS);

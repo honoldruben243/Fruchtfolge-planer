@@ -175,6 +175,31 @@ test('Ort/Gemarkung von Hand setzen, ändern und löschen', async () => {
   assert.ok(!('place' in st.data.fields[0]));
 });
 
+test('Zeitstempel lastModified: nur echte Änderungen zählen', async () => {
+  /* persist.js ohne Browser-Speicher laden: Schreibfehler werden still verworfen, geprüft wird nur der Zeitstempel. */
+  const ctx = { console: { error() {}, log() {} }, Math, Date, JSON, setTimeout,
+    indexedDB: { open() { const q = {}; setTimeout(() => q.onerror && q.onerror(), 0); return q; } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  for (const f of ['util.js', 'persist.js']) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf8'), ctx, { filename: f });
+  const P = ctx.FFK.persist;
+  assert.strictEqual(P.modified(null), null);
+  assert.strictEqual(P.modified({ saved_at: '2026-01-01T00:00:00.000Z' }), '2026-01-01T00:00:00.000Z', 'ältere Daten: saved_at');
+  const old = { fields: [], saved_at: '2026-01-01T00:00:00.000Z' };
+  P.save(old, false);
+  assert.strictEqual(old.lastModified, '2026-01-01T00:00:00.000Z', 'nur schreiben übernimmt saved_at');
+  assert.ok(old.saved_at > old.lastModified);
+  const d = { fields: [] };
+  P.save(d);
+  assert.ok(d.lastModified && d.lastModified === d.saved_at);
+  const first = d.lastModified;
+  await new Promise(r => setTimeout(r, 5));
+  P.save(d, false);
+  assert.strictEqual(d.lastModified, first, 'nur schreiben ändert lastModified nicht');
+  assert.ok(d.saved_at > first);
+  await P.flush();
+});
+
 test('Beispielbetrieb lässt sich zu jedem Datum aufbauen und einspielen', async () => {
   const F2 = loadCore(true), U2 = F2.util;
   /* Bodenproben dürfen nicht in der Zukunft liegen: geprüft werden Stichtage bis heute. */
