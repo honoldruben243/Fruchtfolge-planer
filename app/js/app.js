@@ -93,6 +93,37 @@ for(const [name,layer] of Object.entries(BASES)){let ok=0,bad=0;
 L.control.scale({imperial:false}).addTo(map);
 const fieldLayer=L.featureGroup().addTo(map);
 const legend=L.control({position:'bottomleft'});legend.onAdd=()=>{const d=L.DomUtil.create('div','legend');d.id='legend';return d};legend.addTo(map);
+/* „Mein Standort“: einmalige Abfrage, keine laufende Verfolgung. */
+let locLayer=null;
+const locCtl=L.control({position:'topleft'});
+locCtl.onAdd=()=>{
+  const d=L.DomUtil.create('div','leaflet-bar');
+  d.innerHTML='<a href="#" role="button" class="locbtn" id="locBtn" title="Karte auf meinen Standort zentrieren">⌖ Mein Standort</a>';
+  L.DomEvent.disableClickPropagation(d);
+  L.DomEvent.on(d.firstChild,'click',e=>{L.DomEvent.preventDefault(e);locate()});
+  return d;
+};
+locCtl.addTo(map);
+function locate(){
+  const b=$('locBtn');if(b.classList.contains('busy'))return;
+  if(!navigator.geolocation){toast(window.isSecureContext===false?'Standort geht nur über eine sichere Verbindung (https).':'Dieser Browser kann den Standort nicht ermitteln.');return}
+  b.classList.add('busy');b.textContent='⌖ Suche …';
+  const done=()=>{b.classList.remove('busy');b.textContent='⌖ Mein Standort'};
+  navigator.geolocation.getCurrentPosition(pos=>{
+    done();const ll=[pos.coords.latitude,pos.coords.longitude],acc=pos.coords.accuracy||0;
+    if(locLayer)map.removeLayer(locLayer);
+    locLayer=L.layerGroup([
+      L.circle(ll,{radius:acc,color:'#1a73e8',weight:1,fillOpacity:.1,interactive:false}),
+      L.circleMarker(ll,{radius:7,color:'#fff',weight:2,fillColor:'#1a73e8',fillOpacity:1}).bindTooltip(`Mein Standort (± ${Math.round(acc)} m)`)
+    ]).addTo(map);
+    if(acc>0&&acc<5000)map.fitBounds(L.latLng(ll).toBounds(acc*2),{maxZoom:17});else map.setView(ll,Math.max(map.getZoom(),15));
+  },err=>{
+    done();
+    toast(err.code===1?'Standort nicht freigegeben. Du kannst ihn in den Browser-Einstellungen für diese Seite erlauben.'
+      :err.code===3?'Standort hat zu lange gedauert. Bitte noch einmal versuchen.'
+      :'Standort gerade nicht verfügbar (kein GPS- oder Netzsignal).');
+  },{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
+}
 let mode=null; // 'draw' | 'farm' | 'edit'
 function hint(html,buttons=[]){
   const h=$('mapHint');if(!html){h.hidden=true;h.innerHTML='';return}
