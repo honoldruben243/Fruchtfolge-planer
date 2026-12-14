@@ -1,5 +1,17 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Zwischenfrucht je Schlag:** Unter „Anbau“ lässt sich eine Zwischenfrucht zwischen Vorfrucht und Kultur
+  wählen: abfrierend (z. B. Senf / Phacelia), winterhart / Begrünung, Leguminosen-Mischung (N-Bindung) oder
+  Untersaat. Der Arbeitsplan ergänzt dann die Aussaat nach der Stoppelbearbeitung und das Beenden
+  (Mulchen / Einarbeiten) vor der Grundbodenbearbeitung; bei Untersaat entfällt die Stoppelbearbeitung.
+  Reicht die Zeit bis zur Saat nicht (unter 6 Wochen Wachstum), wird sie mit Hinweis nicht eingeplant.
+- Die Empfehlung zeigt zur gewählten Zwischenfrucht Hinweise zu Erosionsschutz (besonders bei Hanglage)
+  und Stickstoffbindung bzw. -konservierung.
+- Bestehende Pläne ohne Angabe gelten als „Keine“ und bleiben unverändert. Die bisherige Option
+  „Zwischenfrucht allgemein einplanen“ (unter Bewirtschaftung) wirkt weiter wie bisher.
+
 ## Version 2.1 – online nutzbar und zum Ausprobieren
 
 - **Online-Version:** Der Planer lässt sich über GitHub Pages (oder jeden anderen Webspace) als Internetseite
