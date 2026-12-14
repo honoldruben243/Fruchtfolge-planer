@@ -322,5 +322,16 @@
     };
   }
 
-  FFK.advisor = { SOIL_ORDER, PROFILES, CANDIDATES, SITE_FLAGS, cleanSite, effectiveSite, missingHints, siteEval, rotationEval, category, evaluate, scorerFor, recommend };
+  /* Bodenversorgung je Kandidat für die Empfehlung an Position `slot`: {Kultur: [{warn, text}]}.
+     Nur Hinweise – Punkte und Reihenfolge der Empfehlung bleiben unverändert. */
+  function nutrientNotes(plan, slot, soil, site) {
+    let s;
+    try { s = effectiveSite(site, soil)[0]; } catch (e) { s = { soil_type: soil && soil.soil_type ? soil.soil_type : '' }; }
+    const prev = P.slotContext(plan, slot || 0)[0];
+    const out = {};
+    for (const name of CANDIDATES) out[name] = P.nutrientHints(CROPS[name], prev, soil, s.soil_type);
+    return { previous: prev ? prev.title : null, items: out, disclaimer: P.NUTRIENT_DISCLAIMER };
+  }
+
+  FFK.advisor = { SOIL_ORDER, PROFILES, CANDIDATES, SITE_FLAGS, cleanSite, effectiveSite, missingHints, siteEval, rotationEval, category, evaluate, scorerFor, recommend, nutrientNotes };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

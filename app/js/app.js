@@ -254,7 +254,7 @@ async function loadDetail(full){
   if(!subs.some(s=>s[0]===SUB))SUB='plan';
   $('subTabs').innerHTML=subs.map(([k,t])=>`<button data-s="${k}" class="${k===SUB?'on':''}">${t}</button>`).join('');
   $('subTabs').querySelectorAll('button').forEach(b=>b.onclick=()=>showSub(b.dataset.s));
-  if(full){renderPlan();renderSoil();if(g)$('sub-rec').innerHTML='';else renderRec()}else{renderCycles();renderSoilList();if(!g)updateSlots()}
+  if(full){renderPlan();renderSoil();if(g)$('sub-rec').innerHTML='';else renderRec()}else{renderCycles();renderSoilList();renderNutr();if(!g)updateSlots()}
   showSub(SUB);
 }
 function showSub(k){
@@ -323,10 +323,32 @@ function renderPlan(){
   $('pRed').onchange=async()=>{try{await post(`/api/fields/${SEL}/flags`,{red:$('pRed').checked});saved();await loadDetail(false)}catch(e){fail(e)}};
   $('planForm').onsubmit=e=>e.preventDefault();
   $('planForm').addEventListener('change',savePlan);
+  $('planForm').addEventListener('change',renderNutr);
   if(!g){HIST=(p.history||[]).map(x=>({...x}));renderHist();$('histAdd').onclick=addHist;$('sugBtn').onclick=suggestRot;
     $('pTarget').addEventListener('change',()=>syncUse(''))}
   else $('gLevel').addEventListener('change',applyGrassLevel);
-  renderCycles();
+  renderCycles();renderNutr();
+}
+/* Bodenversorgung × Kultur × Vorfrucht: Praxis-Hinweise direkt bei der Kulturwahl (nur Orientierung). */
+const latestSoil=()=>{const s=(DETAIL&&DETAIL.soil)||[];return s.length?s[s.length-1]:null};
+const soilTypeOf=soil=>(soil&&soil.soil_type)||((DETAIL&&DETAIL.site)||{}).soil_type||'';
+function nutrBox(hints,summary,title){
+  if(!summary&&!hints.length)return '';
+  return `<div class="nutr" style="margin-top:8px">${summary?`<div class="mut"><b>${esc(title)}</b> – Anspruch/Entzug: ${esc(summary)}</div>`:''}
+    ${hints.map(h=>`<div class="${h.warn?'note':'info'}">${h.warn?'⚠ ':''}${esc(h.text)}</div>`).join('')}
+    <div class="mut" style="font-size:12px">${esc(FFK.planner.NUTRIENT_DISCLAIMER)}</div></div>`;
+}
+function renderNutr(){
+  const box=$('pNutr');if(!box||!DETAIL)return;
+  const P=FFK.planner,soil=latestSoil(),st=soilTypeOf(soil);
+  let c,prev=null;
+  if(DETAIL.kind==='gruenland'){
+    c=P.grassNutrientCrop({use:$('gUse').value,cuts:+$('gCuts').value,product:$('gProd').value,intensity:$('gLevel').value||null});
+  }else{
+    c=FFK.crops.crop(targetValue());prev=FFK.crops.crop($('pPrev').value);
+  }
+  if(!c){box.innerHTML='';return}
+  box.innerHTML=nutrBox(P.nutrientHints(c,prev,soil,st),P.nutrientSummary(c,st),c.title);
 }
 function arableForm(p){
   const o=p.options||{},rot=p.rotation||[];
@@ -335,6 +357,7 @@ function arableForm(p){
   <div class="row"><div><label class="f">Vorfrucht (zuletzt geerntet)</label>${sel('pPrev',cropOptions(true),p.previous)}</div>
   <div><label class="f">Kultur, die angebaut wird</label>${sel('pTarget',[['','– bitte wählen –'],...targetOptions()],targetBase(p.target))}</div></div>
   <div id="pUseBox"${FFK.crops.choiceOf(p.target)?'':' hidden'}><label class="f">Nutzung / Saatzeit ${help('Nutzungsrichtung bzw. Saatzeit der Kultur: bestimmt Saat- und Erntefenster sowie Arbeitsgänge im Plan.')}</label>${sel('pUse',(FFK.crops.choiceOf(p.target)||{options:[]}).options,p.target)}</div>
+  <div id="pNutr"></div>
   <label class="f">Planung ab ${help('Ab wann geplant wird: Ernte der Vorfrucht bzw. Übernahme der Fläche.')}</label><input type="date" id="pStart" value="${esc(p.start||today())}">
   </fieldset>
   <fieldset><legend>Folgekulturen (Fruchtfolge)</legend>
@@ -360,7 +383,7 @@ function grassForm(p){
   <div class="row"><div><label class="f">Tage zwischen Schnitten</label><input type="number" id="gInt" min="21" max="90" value="${p.interval||42}"></div>
   <div><label class="f">Konservierung</label>${sel('gProd',Object.entries(CAT.grass_product),p.product||'silage')}</div>
   <div><label class="f">Düngung</label>${sel('gFert',[['mineral','Mineraldünger'],['npk','N/P/K getrennt']],p.fertilizer||'mineral')}</div></div>
-  <div class="grid2">${chk('gSoilT','Bodenprobe im Frühjahr',p.soil_sample!==false)}${chk('gOrg','Gülle/Gärrest im Frühjahr',p.organic)}${chk('gOver','Nachsaat bei Lücken',p.overseed!==false)}</div></fieldset>`;
+  <div class="grid2">${chk('gSoilT','Bodenprobe im Frühjahr',p.soil_sample!==false)}${chk('gOrg','Gülle/Gärrest im Frühjahr',p.organic)}${chk('gOver','Nachsaat bei Lücken',p.overseed!==false)}</div><div id="pNutr"></div></fieldset>`;
 }
 /* Intensitätsstufe gewählt: Richtwerte in die Felder übernehmen (anschließend speichert das Formular). */
 function applyGrassLevel(){
@@ -500,11 +523,13 @@ function recItem(it,slot,open){
   const canTake=it.sow||slot===0;
   return `<details class="rec"${open?' open':''}><summary><span class="badge" style="background:${CATCOL[it.category]}">${it.score}</span>
     <span style="flex:1"><b>${esc(it.title)}</b><br><span class="mut">${esc(it.category)} · ${esc(when)}</span></span>
+    ${(it.nutrient||[]).some(h=>h.warn)?'<span class="err" title="Bodenvorrat passt nicht zum Anspruch der Kultur – Details aufklappen">⚠ Boden</span>':''}
     ${canTake?`<button type="button" class="pri" data-take="${esc(it.crop)}">Übernehmen</button>`:''}</summary>
     <div class="mut" style="margin-top:6px">Fruchtfolge <span class="mini" style="width:${it.rotation*0.6}px"></span> ${it.rotation} · Standort <span class="mini" style="width:${it.site*0.6}px"></span> ${it.site}</div>
     <h4>Warum diese Kultur</h4>${own.length?li(own,'pro'):'<div class="mut">Keine standortbezogenen Vorteile erkannt.</div>'}${gen.length?li(gen,'gen'):''}
     <h4>Nachteile an diesem Standort</h4>${it.cons_site.length?li(it.cons_site,'con'):'<div class="mut">Keine erkannt (nur so gut wie die Angaben).</div>'}
-    <h4>Allgemeine Nachteile</h4>${li(it.cons_general,'gen')}</details>`;
+    <h4>Allgemeine Nachteile</h4>${li(it.cons_general,'gen')}
+    ${(it.nutrient||[]).length?`<h4>Bodenversorgung (pH, P, K, Mg)</h4>${it.nutrient.map(h=>`<div class="${h.warn?'note':'info'}">${h.warn?'⚠ ':''}${esc(h.text)}</div>`).join('')}`:''}</details>`;
 }
 let recSeq=0;
 async function runRecommend(){
@@ -514,10 +539,16 @@ async function runRecommend(){
   try{
     const r=await post(`/api/fields/${SEL}/recommend`,{site:siteBody(),slot});if(seq!==recSeq)return;saved();
     const f=FIELDS.find(x=>x.id===SEL);if(f&&!f.has_site){f.has_site=true;renderOnboard()}
+    let nn={items:{},disclaimer:FFK.planner.NUTRIENT_DISCLAIMER};
+    try{nn=FFK.advisor.nutrientNotes(FFK.planner.planFrom(DETAIL.plan||{}),slot,latestSoil(),siteBody())}catch(e){}
+    r.items.forEach(it=>it.nutrient=nn.items[it.crop]||[]);
+    const nWarn=r.items.filter(it=>it.nutrient.some(h=>h.warn)).length;
     const top=r.items.filter(x=>x.score>=58).slice(0,5),rest=r.items.filter(x=>!top.includes(x));
     out.dataset.done='1';
     out.innerHTML=`<div class="mut" style="margin:6px 0">${slot===0?'Kultur':slot+'. Folgejahr'} nach <b>${esc(r.previous||'unbekannter Vorfrucht')}</b>. Punkte: je zur Hälfte Fruchtfolge und Standort.</div>
       ${r.hints.map(h=>`<div class="note">${esc(h)}</div>`).join('')}
+      <div class="info">${latestSoil()?`Bodenversorgung aus der Probe vom ${fmt(latestSoil().date)}: ${nWarn?`bei ${nWarn} Kultur${nWarn>1?'en':''} passt der Bodenvorrat (pH, P, K, Mg) nicht zum Anspruch (⚠ Boden).`:'keine Engpässe für die bewerteten Kulturen erkannt.'}`:'Keine Bodenprobe hinterlegt – Hinweise zur Bodenversorgung je Kultur erscheinen, sobald unter <b>Boden</b> eine Probe eingetragen ist.'}
+        <div class="mut" style="font-size:12px">${esc(nn.disclaimer)}</div></div>
       ${top.length?top.map((it,i)=>recItem(it,slot,i===0)).join(''):'<div class="note">Keine Kultur ist hier klar empfehlenswert. Weitere Kulturen unten ansehen und Angaben prüfen.</div>'}
       <details><summary class="mut" style="margin:6px 0">Weitere Kulturen (${rest.length}), absteigend bewertet</summary>${rest.map(it=>recItem(it,slot,false)).join('')}</details>
       <div class="mut">${esc(r.disclaimer)}</div>`;

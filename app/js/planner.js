@@ -250,6 +250,158 @@
     return [tasks, warnings];
   }
 
+  /* ---------- Bodenversorgung und Kulturanspruch (Orientierung, ändert Pläne und Bewertungen nicht) ----------
+     Qualitative Einstufung je Kultur: 3 = hoch, 2 = mittel, 1 = gering (Anspruch bzw. Entzug).
+     `out`: Nährstoffe, die mit dem Erntegut in großer Menge von der Fläche abgefahren werden.
+     Der pH-Richtwert (Untergrenze) kommt aus den Standortprofilen des Empfehlers, damit beide übereinstimmen. */
+  const NUTRIENT_DISCLAIMER = 'Orientierung für Fruchtfolge und Kulturwahl – ersetzt keine Düngebedarfsermittlung nach ' +
+    'Düngeverordnung und keine Beratung.';
+  const NUTRIENT_NAMES = { P: 'Phosphor', K: 'Kalium', Mg: 'Magnesium' };
+  const LEVEL_TXT = { 1: 'gering', 2: 'mittel', 3: 'hoch' };
+  const NUTRIENT_PROFILE = {
+    WHEAT: { ph: 2, P: 2, K: 2, Mg: 2 },
+    SPRINGWHEAT: { ph: 2, P: 2, K: 2, Mg: 2 },
+    BARLEY: { ph: 3, P: 2, K: 2, Mg: 2, ph_why: 'Gerste ist säureempfindlich' },
+    SPRINGBARLEY: { ph: 3, P: 2, K: 2, Mg: 2, ph_why: 'Gerste ist säureempfindlich' },
+    MALTBARLEY: { ph: 3, P: 2, K: 3, Mg: 2, ph_why: 'Gerste ist säureempfindlich',
+      K_why: 'Braugerste braucht gute Kaliumversorgung für Vollgerstenanteil und Kornausbildung' },
+    RYE: { ph: 1, P: 1, K: 2, Mg: 1 },
+    GREENRYE: { ph: 1, P: 2, K: 3, Mg: 2, out: ['K', 'P'] },
+    TRITICALE: { ph: 1, P: 2, K: 2, Mg: 2 },
+    TRITICALE_GPS: { ph: 1, P: 2, K: 3, Mg: 2, out: ['K', 'P'] },
+    SPELT: { ph: 2, P: 1, K: 2, Mg: 1 },
+    OAT: { ph: 1, P: 1, K: 2, Mg: 2 },
+    CANOLA: { ph: 3, P: 2, K: 3, Mg: 3, ph_why: 'Raps reagiert auf Bodenversauerung mit schwacher Entwicklung',
+      K_why: 'Raps nimmt im Herbst und Frühjahr viel Kalium auf' },
+    SUNFLOWER: { ph: 2, P: 2, K: 3, Mg: 2 },
+    SOYBEAN: { ph: 2, P: 3, K: 2, Mg: 2, P_why: 'Leguminosen brauchen Phosphor für die Knöllchenbildung' },
+    PEA: { ph: 2, P: 3, K: 2, Mg: 2, P_why: 'Leguminosen brauchen Phosphor für die Knöllchenbildung' },
+    FABA_BEAN: { ph: 2, P: 3, K: 3, Mg: 2, P_why: 'Leguminosen brauchen Phosphor für die Knöllchenbildung' },
+    LENTIL: { ph: 2, P: 2, K: 2, Mg: 1 },
+    LUPIN: { ph: 1, P: 2, K: 2, Mg: 2, ph_max: true,
+      ph_high: 'Blaue Süßlupine ist kalkempfindlich: Bei pH über {max} drohen Chlorose und Ausfälle – Fläche meiden, keinesfalls vorher kalken.' },
+    MAIZE: { ph: 2, P: 3, K: 2, Mg: 2, P_why: 'Mais braucht in der Jugendentwicklung gut verfügbaren Phosphor (Unterfußdüngung)' },
+    SILAGEMAIZE: { ph: 2, P: 3, K: 3, Mg: 2, out: ['K', 'P'],
+      P_why: 'Mais braucht in der Jugendentwicklung gut verfügbaren Phosphor (Unterfußdüngung)' },
+    SORGHUM: { ph: 2, P: 2, K: 3, Mg: 2, out: ['K'] },
+    POTATO: { ph: 1, P: 3, K: 3, Mg: 3, out: ['K'], ph_max: true,
+      ph_high: 'Kartoffeln: pH über {max} erhöht das Schorfrisiko – vor Kartoffeln nicht kalken, Kalkung in der Fruchtfolge vorziehen.' },
+    SUGARBEET: { ph: 3, P: 2, K: 3, Mg: 3, out: ['K'], ph_why: 'Rüben sind säureempfindlich (Aufgang, Wurzelbrand)' },
+    CARROT: { ph: 2, P: 2, K: 3, Mg: 2, out: ['K'] },
+    BEETROOT: { ph: 3, P: 2, K: 3, Mg: 3, out: ['K'] },
+    GREENBEAN: { ph: 2, P: 2, K: 2, Mg: 2 },
+    SPINACH: { ph: 3, P: 2, K: 3, Mg: 2, out: ['K'] },
+    ONION: { ph: 3, P: 3, K: 2, Mg: 2 },
+    GRASS: { ph: 1, P: 2, K: 3, Mg: 2, out: ['K', 'P'] },
+    ALFALFA: { ph: 3, P: 3, K: 3, Mg: 2, out: ['K', 'P'], ph_why: 'Luzerne-Knöllchenbakterien sind säureempfindlich' },
+    CLOVER: { ph: 2, P: 3, K: 3, Mg: 2, out: ['K', 'P'] },
+    ALFALFA_GREEN: { ph: 3, P: 2, K: 2, Mg: 2, ph_why: 'Luzerne-Knöllchenbakterien sind säureempfindlich', returned: true },
+    CLOVER_GREEN: { ph: 2, P: 2, K: 2, Mg: 2, returned: true },
+    OILSEEDRADISH: { ph: 1, P: 1, K: 1, Mg: 1, returned: true },
+    MUSTARD: { ph: 1, P: 1, K: 1, Mg: 1, returned: true },
+  };
+  const DEFAULT_NUTRIENT = { ph: 2, P: 2, K: 2, Mg: 2 };
+
+  function nutrientProfile(c) {
+    if (!c) return null;
+    if (c.nutrient) return c.nutrient;
+    return NUTRIENT_PROFILE[c.name] || NUTRIENT_PROFILE[c.key] || DEFAULT_NUTRIENT;
+  }
+
+  /* pH-Richtbereich der Kultur [Untergrenze, Obergrenze] für die Bodenart (leichte Böden −0,5, Moor −1,0). */
+  function phRange(c, soilType) {
+    const prof = D.advisor && D.advisor.profiles;
+    const pp = prof && (prof[c.name] || prof[c.key]);
+    const np = nutrientProfile(c);
+    let [lo, hi] = pp ? pp.ph : (np.ph_range || [5.5, 7.5]);
+    if (D.advisor && D.advisor.light.includes(soilType)) lo -= 0.5;
+    else if (soilType === 'Moor') lo -= 1.0;
+    return [lo, hi];
+  }
+
+  /* Dauergrünland als Pseudo-Kultur: Anspruch hängt von Nutzung, Schnittzahl und Konservierung ab. */
+  function grassNutrientCrop(plan) {
+    plan = plan || {};
+    const weide = plan.use === 'weide', cuts = weide ? 0 : (plan.cuts === undefined ? 3 : plan.cuts);
+    const hay = plan.product === 'hay';
+    const what = weide ? 'Weide' : `${hay ? 'Heu' : 'Grassilage'}, ${cuts} Schnitt${cuts === 1 ? '' : 'e'}`;
+    let nutrient;
+    if (weide) nutrient = { ph: 1, P: 1, K: 1, Mg: 2, ph_range: [5.0, 7.0], note: 'Beweidung führt Nährstoffe größtenteils über die Exkremente zurück.' };
+    else if (cuts >= 4 || plan.intensity === 'intensiv') nutrient = { ph: 1, P: 3, K: 3, Mg: 2, out: ['K', 'P'], ph_range: [5.5, 7.0] };
+    else if (cuts >= 3) nutrient = { ph: 1, P: 2, K: 3, Mg: 2, out: ['K', 'P'], ph_range: [5.5, 7.0] };
+    else nutrient = { ph: 1, P: 2, K: 2, Mg: 2, out: ['K'], ph_range: [5.0, 7.0] };
+    return { name: 'GRUENLAND', key: 'GRUENLAND', title: `Dauergrünland (${what})`, harvestTitle: weide ? 'Weide' : (hay ? 'Heu' : 'Grassilage'), nutrient };
+  }
+
+  function nutrientSummary(c, soilType) {
+    const np = nutrientProfile(c);
+    if (!np) return '';
+    const [lo] = phRange(c, soilType);
+    const out = np.out || [];
+    const parts = [`pH ${LEVEL_TXT[np.ph]} (ab ${U.fmtDe(lo, 1)})`];
+    for (const n of ['P', 'K', 'Mg']) parts.push(`${n} ${LEVEL_TXT[np[n]]}${out.includes(n) ? ' (hohe Abfuhr)' : ''}`);
+    return parts.join(' · ');
+  }
+
+  /* Praxis-Hinweise aus Bodenprobe × Kultur × Vorfrucht. Rückgabe: [{warn, text}], wichtigste zuerst.
+     soil = letzte Bodenprobe oder null; soilType = Bodenart (Probe oder Standortangabe). */
+  function nutrientHints(c, previous, soil, soilType, now) {
+    const np = nutrientProfile(c);
+    if (!np) return [];
+    const hints = [];
+    const title = c.title, what = c.harvestTitle || title;
+    const out = np.out || [];
+    const st = soilType || (soil && soil.soil_type) || '';
+    if (!U.truthy(soil)) {
+      const high = ['P', 'K', 'Mg'].filter(n => np[n] === 3).map(n => NUTRIENT_NAMES[n]);
+      if (np.ph === 3) high.unshift('pH');
+      if (high.length) hints.push({ warn: false, text: `Keine Bodenprobe hinterlegt: ${title} stellt hohe Ansprüche an ${high.join(', ')} – eine aktuelle Probe ist hier besonders wichtig.` });
+      return hints;
+    }
+    const ph = soil.ph;
+    if (ph !== null && ph !== undefined && ph !== '') {
+      const [lo, hi] = phRange(c, st);
+      const why = np.ph_why ? `. ${np.ph_why}` : '';
+      if (ph < lo) {
+        hints.push({ warn: true, text: `Achtung: pH ${U.fmtDe(ph, 1)} liegt unter dem Anspruch von ${title} (ab ca. ${U.fmtDe(lo, 1)})${why}. ` +
+          'Kalkung vor der Saat einplanen, Menge nach Laborempfehlung; Kalk braucht Zeit zum Wirken.' });
+      } else if (np.ph === 3 && ph < lo + 0.3) {
+        hints.push({ warn: false, text: `pH ${U.fmtDe(ph, 1)} knapp am unteren Rand für ${title} (ab ca. ${U.fmtDe(lo, 1)})${why}. Erhaltungskalkung einplanen, damit der Wert nicht absinkt.` });
+      }
+      if (np.ph_max && ph > hi) hints.push({ warn: true, text: np.ph_high.replace('{max}', U.fmtDe(hi, 1)) });
+    }
+    for (const n of ['P', 'K', 'Mg']) {
+      const cls = soil[n.toLowerCase() + '_class'];
+      if (cls !== 'A' && cls !== 'B') continue;
+      const name = NUTRIENT_NAMES[n], txt = `Gehaltsklasse ${cls}`, low = cls === 'A' ? 'sehr niedrigem' : 'niedrigem';
+      const why = np[n + '_why'] ? ` ${np[n + '_why']}.` : '';
+      if (np.returned) {
+        hints.push({ warn: false, text: `${name}: ${cls === 'A' ? 'sehr ' : ''}niedriger Bodenvorrat (${txt}). ${title} bindet ${name}, gibt ihn aber nach dem Einarbeiten größtenteils an die Folgekultur zurück; Aufdüngung trotzdem einplanen.` });
+      } else if (np[n] === 3 && out.includes(n)) {
+        hints.push({ warn: true, text: `Achtung: Hohe ${name}-Abfuhr durch ${what} bei ${low} ${n}-Bodenvorrat (${txt}).${why} ` +
+          'Entzug vollständig ersetzen und Aufdüngung einplanen, sonst sinkt der Vorrat weiter; Menge aus der Düngebedarfsermittlung.' });
+      } else if (np[n] === 3) {
+        hints.push({ warn: true, text: `Achtung: Hoher ${name}-Bedarf von ${title} bei ${low} ${n}-Bodenvorrat (${txt}).${why} ` +
+          `${name} rechtzeitig vor der Saat düngen, sonst drohen Ertrags- und Qualitätseinbußen.` });
+      } else if (cls === 'A' || out.includes(n)) {
+        hints.push({ warn: cls === 'A', text: `${name}: ${CLASS_TXT[cls]} (${txt}). Auch für ${title} (Anspruch ${LEVEL_TXT[np[n]]}) Aufdüngung einplanen.` });
+      }
+      const pp = previous ? nutrientProfile(previous) : null;
+      if (pp && (pp.out || []).includes(n) && !pp.returned) {
+        hints.push({ warn: false, text: `${name}: Bodenvorrat ${CLASS_TXT[cls]} (${txt}), und die Vorfrucht ${previous.title} hat viel ${name} abgefahren. ` +
+          'Stammt die Probe aus der Zeit vor deren Ernte, ist der Vorrat heute eher noch niedriger – Aufdüngung einplanen.' });
+      } else if (pp && pp.returned) {
+        hints.push({ warn: false, text: `${name}: Bodenvorrat ${CLASS_TXT[cls]} (${txt}); die Vorfrucht ${previous.title} wurde nicht abgefahren, ein Teil des ${name}s wird nach dem Einarbeiten wieder verfügbar.` });
+      }
+    }
+    if (np.note) hints.push({ warn: false, text: np.note });
+    if (hints.length && !soilFresh(soil, now === undefined ? U.today() : now)) {
+      hints.push({ warn: false, text: 'Die Bodenprobe ist älter als 6 Jahre – Werte nur eingeschränkt aussagekräftig, neue Probe einplanen.' });
+    }
+    hints.sort((a, b) => (b.warn ? 1 : 0) - (a.warn ? 1 : 0));
+    return hints;
+  }
+
   /* [{crop, year}] prüfen, doppelte Jahre zusammenfassen, max. 10 Jahre. */
   function cleanHistory(items) {
     const out = new Map();
@@ -415,5 +567,6 @@
     WORK_CHOICES, TILLAGE, CLASS_TXT, SEASON_DAYS, defaultOptions, optionsFrom, soilFresh, soilTasks, task, taskJson,
     sortTasks, makeAdd, nextWindow, find, build, cleanHistory, planFrom, planJson, applyProgress, history, buildNext,
     missedSeason, nextStarts, project, slotContext, suggest,
+    NUTRIENT_DISCLAIMER, NUTRIENT_PROFILE, nutrientProfile, phRange, grassNutrientCrop, nutrientSummary, nutrientHints,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
