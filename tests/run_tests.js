@@ -179,6 +179,128 @@ test('Datumsrechnung über Monats- und Jahresgrenzen', () => {
   assert.strictEqual(FFK.planner.nextWindow([9, 10], U.date(2025, 8, 20), 5).map(U.iso).join(), '2025-09-03,2025-10-31');
 });
 
+/* Künstliche Open-Meteo-Tageswerte: trockener Sommer, nasses/kühles Frühjahr, Starkregen im Juni, Spätfrost am 10.05. */
+function fakeDaily(years, o) {
+  o = Object.assign({ summerRain: 1, springRain: 2.6, springT: 5, frostDay: '05-10', heavyDays: 3, winterMin: -8 }, o || {});
+  const time = [], tm = [], tn = [], pr = [];
+  for (const y of years) {
+    for (let d = U.date(y, 1, 1); d <= U.date(y, 12, 31); d++) {
+      const iso = U.iso(d), mo = +iso.slice(5, 7), day = +iso.slice(8, 10);
+      const doy = d - U.date(y, 1, 1) + 1;
+      const t = mo <= 2 || mo === 12 ? 1 : mo <= 4 ? o.springT : mo <= 8 ? 18 : 9;
+      let p = mo >= 6 && mo <= 8 ? o.summerRain : mo === 3 || mo === 4 ? o.springRain : 2;
+      if (mo === 6 && day <= o.heavyDays) p = 25;
+      time.push(iso); tm.push(t); pr.push(p);
+      tn.push(iso.slice(5) === o.frostDay ? -3 : doy === 20 ? o.winterMin : t - 4 > 0 ? t - 4 : (mo <= 2 || mo === 12 ? -1 : 1));
+    }
+  }
+  return { time, temperature_2m_mean: tm, temperature_2m_min: tn, precipitation_sum: pr };
+}
+
+test('Klima: Open-Meteo-Tageswerte werden zu Standortkennwerten verdichtet', () => {
+  const A = FFK.advisor;
+  const c = A.climateStats(fakeDaily([2020, 2021, 2022, 2023]));
+  assert.strictEqual(c.years, 4);
+  assert.strictEqual(c.from, 2020);
+  assert.strictEqual(c.to, 2023);
+  assert.ok(c.summer_precip < 180 && c.summer_precip > 100, 'Sommerniederschlag ' + c.summer_precip);
+  assert.ok(c.spring_precip > 130, 'Frühjahrsniederschlag ' + c.spring_precip);
+  assert.strictEqual(c.spring_temp, 5);
+  assert.strictEqual(c.heavy_rain_days, 3);
+  assert.deepStrictEqual(norm(c.last_frost), [130, 130, 130, 130]);
+  assert.deepStrictEqual(norm(c.last_frost_2), [130, 130, 130, 130]);
+  assert.strictEqual(c.tmin_year, -8);
+  /* zu wenige oder unbrauchbare Daten: keine Auswertung, kein Fehler */
+  assert.strictEqual(A.climateStats(fakeDaily([2020, 2021])), null);
+  assert.strictEqual(A.climateStats(null), null);
+  assert.strictEqual(A.climateStats({ time: 'x' }), null);
+  assert.strictEqual(A.climateStats({ time: ['2020-01-01'], temperature_2m_mean: [null] }), null);
+  assert.strictEqual(A.cleanClimate({ temp: 'abc' }), null);
+  assert.strictEqual(A.cleanClimate('kaputt'), null);
+  assert.deepStrictEqual(norm(A.cleanClimate(c)), norm(c));
+});
+
+test('Klima: Hinweise zu Trockenheit, Spätfrost, Frühjahr, Erosion und Befahrbarkeit', () => {
+  const A = FFK.advisor;
+  const c = A.climateStats(fakeDaily([2020, 2021, 2022, 2023]));
+  const items = [{ crop: 'MAIZE', sow: '2027-04-15' }, { crop: 'SPRINGBARLEY', sow: '2027-03-10' }, { crop: 'WHEAT', sow: '2026-10-01' },
+    { crop: 'SUGARBEET', sow: '2027-03-20' }, { crop: 'ALFALFA', sow: null }];
+  const site = { soil_type: 'Ton', erosion: true };
+  const h = A.localHints(site, c, 12.5, items);
+  const g = h.general.join('\n');
+  assert.ok(/Klima 2020–2023/.test(g), g);
+  assert.ok(/Trockenheitsrisiko/.test(g), 'Trockenheit');
+  assert.ok(/Spätfrostlage/.test(g) && /in 4 von 4 Jahren nach dem 01\.05\./.test(g), 'Spätfrost allgemein');
+  assert.ok(/Frühjahr nass .* und kühl/.test(g), 'Frühjahr');
+  assert.ok(/Schwerer Boden \(Ton\)/.test(g), 'schwerer Boden');
+  assert.ok(/12,5 ha lange Fließwege/.test(g), 'Hanglage + Schlaggröße');
+  assert.ok(/Starkregen: Im Mittel 3,0 Tage/.test(g), 'Starkregen');
+  const maize = h.crops.MAIZE.join('\n');
+  assert.ok(/Hanglage \+ Reihenkultur/.test(maize) && /3,0 Starkregentage/.test(maize) && /Erosionsschutzstreifen/.test(maize), maize);
+  assert.ok(/Spätfrost: Bei Saat ab 15\.04\. .* in 4 von 4 Jahren .*\(zuletzt am 10\.05\.\)/.test(maize), maize);
+  assert.ok(/Nach dem 10\.05\. blieb es in 4 von 4 Jahren frostfrei\. Saat möglichst nicht vor ca\. 26\.04\.$/m.test(maize), maize);
+  assert.ok(/Trockenheitsrisiko/.test(maize) && /Späte Ernte/.test(maize) && /Bodentemperatur/.test(maize), maize);
+  assert.ok(/Nasses Frühjahr/.test(h.crops.SPRINGBARLEY.join()) && /Strukturschäden/.test(h.crops.SPRINGBARLEY.join()));
+  assert.ok(/Winterfeuchte/.test(h.crops.WHEAT.join()));
+  assert.ok(!/Hanglage/.test(h.crops.WHEAT.join()), 'deckende Winterung ohne Erosionshinweis');
+  assert.ok(/Wetterprognose/.test(h.crops.SUGARBEET.join()));
+  assert.ok(/trockenheitstolerant/.test(h.crops.ALFALFA.join()));
+  /* Beregnung hebt das Trockenheitsrisiko auf */
+  const irr = A.localHints({ soil_type: 'Lehm', irrigation: true }, c, 5, items);
+  assert.ok(!/Trockenheitsrisiko/.test(irr.general.join() + JSON.stringify(irr.crops)));
+  /* kleiner Schlag */
+  assert.ok(/Kleiner Schlag/.test(A.localHints({ soil_type: 'Lehm' }, null, 1.2, items).crops.MAIZE.join()));
+});
+
+test('Klima: ohne Open-Meteo nur statische Standorthinweise, kein Fehler', async () => {
+  const A = FFK.advisor;
+  const items = [{ crop: 'MAIZE', sow: '2027-04-15' }, { crop: 'SPRINGBARLEY', sow: '2027-03-10' }];
+  for (const bad of [null, undefined, {}, 'offline', { temp: 9, precip: 'x' }, { years: 3, last_frost: 'kaputt' }]) {
+    const h = A.localHints({ soil_type: 'toniger Lehm', erosion: true }, bad, 8, items);
+    assert.strictEqual(h.climate, null);
+    assert.ok(/Klimawerte für diesen Schlag schätzen/.test(h.general[0]));
+    assert.ok(h.general.some(x => /Schwerer Boden/.test(x)) && h.general.some(x => /Hanglage/.test(x)));
+    assert.ok(/Hanglage \+ Reihenkultur/.test(h.crops.MAIZE.join()) && !/Starkregentage/.test(h.crops.MAIZE.join()));
+    assert.ok(!/Spätfrost:|Spätfrostlage|Trockenheitsrisiko|Klima 20/.test(JSON.stringify(h)));
+    assert.ok(/abgetrocknetem Boden/.test(h.crops.SPRINGBARLEY.join()));
+  }
+  assert.deepStrictEqual(norm(A.localHints(null, null, null, null)).crops, {});
+
+  /* Über die API: Klimadaten speichern, defekte Daten im Speicher, Punkte unverändert */
+  const st = new FFK.store.Store(null), api = FFK.api.create(st);
+  const geom = { type: 'Polygon', coordinates: [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207]]] };
+  const id = (await api.request('POST', '/api/fields', { name: 'Hang', geometry: geom })).body.id;
+  await api.request('POST', `/api/fields/${id}/plan`, { previous: 'WHEAT', start: '2026-08-01' });
+  const site = { soil_type: 'Lehm', erosion: true };
+  let r = await api.request('POST', `/api/fields/${id}/recommend`, { site, slot: 0 });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.local.climate, null);
+  const plain = st.recommendation(id, { slot: 0 });
+  assert.strictEqual(plain.local, undefined);
+  assert.deepStrictEqual(r.body.items.map(x => [x.crop, x.score]), plain.items.map(x => [x.crop, x.score]));
+  assert.ok(r.body.items.find(x => x.crop === 'MAIZE').local.some(x => /Hanglage/.test(x)));
+
+  r = await api.request('POST', `/api/fields/${id}/climate`, { climate: { temp: 'kaputt' } });
+  assert.strictEqual(r.status, 400);
+  assert.strictEqual(r.body.error, 'Klimadaten unvollständig');
+  r = await api.request('POST', `/api/fields/${id}/climate`, { climate: A.climateStats(fakeDaily([2021, 2022, 2023])) });
+  assert.strictEqual(r.status, 200);
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(r.body.fetched));
+  r = await api.request('POST', `/api/fields/${id}/recommend`, { site, slot: 0 });
+  assert.strictEqual(r.body.local.climate.years, 3);
+  assert.ok(r.body.items.find(x => x.crop === 'MAIZE').local.some(x => /Spätfrost/.test(x)));
+  assert.deepStrictEqual(r.body.items.map(x => [x.crop, x.score]), plain.items.map(x => [x.crop, x.score]));
+
+  st.data.fields[0].climate = { years: 'x', last_frost: [1, 'a'] };
+  r = await api.request('POST', `/api/fields/${id}/recommend`, { site, slot: 0 });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.local.climate, null);
+  r = await api.request('POST', `/api/fields/${id}/climate`, { climate: null });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(st.data.fields[0].climate, undefined);
+  assert.strictEqual((await api.request('POST', '/api/fields/gibtsnicht/climate', { climate: null })).status, 404);
+});
+
 (async () => {
   let bad = 0;
   for (const [name, fn] of own) {

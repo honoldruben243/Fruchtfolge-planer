@@ -230,7 +230,32 @@
       const s = f.site || {};
       return Object.values(s).some(v => !(v === null || v === undefined || v === '' || v === false || v === 0));
     }
-    recommendation(fid, body) {
+    /* Klimakennwerte (Open-Meteo) am Schlag speichern; null bzw. leer entfernt sie. */
+    setClimate(fid, climate) {
+      const f = this.field(fid);
+      if (!f) return null;
+      if (climate === null || climate === undefined) {
+        delete f.climate;
+        this.save();
+        return {};
+      }
+      const c = A.cleanClimate(climate);
+      if (!c) throw new VE('Klimadaten unvollständig');
+      if (!c.fetched) c.fetched = U.iso(U.today());
+      f.climate = c;
+      this.save();
+      return c;
+    }
+    /* Standort- und Klimahinweise zu einer Empfehlung (rec aus recommendation). Fehlende oder defekte
+       Klimadaten führen nur zu statischen Hinweisen, nie zu einem Fehler. */
+    localHints(fid, rec) {
+      const f = this.field(fid);
+      if (!f || !rec) return null;
+      let c = null;
+      try { c = A.cleanClimate(f.climate); } catch (e) { c = null; }
+      return A.localHints(rec.site, c, f.area_ha, rec.items);
+    }
+    recommendation(fid, body, opts) {
       body = body || {};
       const f = this.field(fid);
       if (!f) return null;
@@ -240,7 +265,13 @@
       plan.soil = this.latestSoil(f);
       let slot = Math.max(0, Math.min(3, U.pyInt(U.truthy(body.slot) ? body.slot : 0)));
       slot = Math.min(slot, plan.rotation.length + 1);
-      return A.recommend(plan, f.site, this.farmFlags(), U.truthy(f.red), slot, plan.soil);
+      const rec = A.recommend(plan, f.site, this.farmFlags(), U.truthy(f.red), slot, plan.soil);
+      if (opts && opts.local) {
+        const loc = this.localHints(fid, rec);
+        rec.local = { hints: loc.general, climate: loc.climate };
+        for (const it of rec.items) it.local = loc.crops[it.crop] || [];
+      }
+      return rec;
     }
     latestSoil(f) { const s = f.soil || []; return s.length ? s[s.length - 1] : null; }
 
