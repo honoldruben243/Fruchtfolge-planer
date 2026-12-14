@@ -185,10 +185,18 @@ async function refresh(fit){FIELDS=await api('/api/fields');drawList();drawField
 function drawList(){
   const total=FIELDS.reduce((s,f)=>s+f.area_ha,0);
   $('sum').textContent=FIELDS.length?`${FIELDS.length} Schläge · ${num(total,1)} ha`:'';
-  $('flFilter').hidden=FIELDS.length<6;
+  $('flBar').hidden=FIELDS.length<2;
   const q=$('flFilter').value.trim().toLowerCase();
-  const list=FIELDS.filter(f=>!q||f.name.toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
-  $('flist').innerHTML=FIELDS.length?list.map(f=>`<div class="it" data-id="${esc(f.id)}"><span class="dot" style="background:${colorFor(f.target)}"></span>
+  const kind=$('flKind').querySelector('.on').dataset.k;
+  const crops=[...new Set(FIELDS.map(f=>f.target||''))].sort((a,b)=>!a-!b||cropTitle(a).localeCompare(cropTitle(b),'de'));
+  const crop=crops.includes($('flCrop').value)?$('flCrop').value:'*';
+  $('flCrop').innerHTML='<option value="*">Alle Kulturen</option>'+crops.map(c=>`<option value="${esc(c)}">${c?esc(cropTitle(c)):'ohne Plan'}</option>`).join('');
+  $('flCrop').value=crop;
+  // Ort/Gemarkung wird mitdurchsucht, sobald ein Schlag ein solches Feld hat.
+  const hay=f=>[f.name,f.ort,f.gemarkung].filter(Boolean).join(' ').toLowerCase();
+  const list=FIELDS.filter(f=>(!q||hay(f).includes(q))&&(!kind||f.kind===kind)&&(crop==='*'||(f.target||'')===crop))
+    .sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
+  $('flist').innerHTML=FIELDS.length?(list.length?'':'<div class="empty">Keine Schläge passen zum Filter.</div>')+list.map(f=>`<div class="it" data-id="${esc(f.id)}"><span class="dot" style="background:${colorFor(f.target)}"></span>
     <span class="nm"><b>${esc(f.name)}</b><span class="mut">${num(f.area_ha,2)} ha · ${esc(f.target?cropTitle(f.target):(f.kind==='gruenland'?'Dauergrünland, ohne Plan':'noch kein Plan'))}${f.km!=null?' · '+num(f.km)+' km':''}</span></span><span class="mut">›</span></div>`).join('')
     :'<div class="empty">Noch keine Schläge.<br>Mit <b>„+ Schlag einzeichnen“</b> legst du den ersten an.<br><br>Erst mal nur ausprobieren?<br><button class="pri" id="demoBtn" style="margin-top:6px">Beispielbetrieb laden</button><br><br><button class="link" id="migrateBtn">Bereits Daten vorhanden (frühere Version oder anderer PC)? Daten übernehmen …</button><br><br><small>Deine Daten bleiben in diesem Browser auf diesem Gerät – nichts wird ins Internet hochgeladen.</small></div>';
   if($('migrateBtn'))$('migrateBtn').onclick=migrate;
@@ -197,6 +205,8 @@ function drawList(){
   $('flist').querySelectorAll('[data-id]').forEach(e=>e.onclick=()=>select(e.dataset.id));
 }
 $('flFilter').oninput=drawList;
+$('flCrop').onchange=drawList;
+$('flKind').onclick=e=>{const b=e.target.closest('button');if(!b)return;$('flKind').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));drawList()};
 async function migrate(){
   const v=await dialog({title:'Daten übernehmen',text:`Wähle die Datei mit deinen bisherigen Daten:<br>• <b>frühere Version 1.x</b>: Benutzerordner → <b>FruchtfolgePlaner</b> → <b>daten.json</b><br>• <b>anderer PC</b>: eine heruntergeladene Sicherung (fruchtfolge-sicherung-….json) oder deine Datendatei`+
     (FFK.persist.fileSupported?'<br><br>Tipp: Unter <b>Betrieb → Datendatei auf dem PC → „Vorhandene Datendatei öffnen“</b> wird die Datei zusätzlich als Datendatei weiterverwendet.':''),

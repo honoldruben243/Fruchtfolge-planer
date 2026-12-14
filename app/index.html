@@ -51,6 +51,9 @@ select,input:not([type=checkbox]){width:100%}
 .flist .it:hover{background:var(--acc2)}.flist .it .nm{flex:1;min-width:0}.flist .it .nm b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dot{width:14px;height:14px;border-radius:4px;flex:none;border:1px solid rgba(0,0,0,.2)}
 .empty{text-align:center;padding:18px 8px;color:var(--mut)}
+.fbar{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.fbar input{flex:1 1 100%}.fbar select{flex:1 1 140px;width:auto}
+.seg{display:flex}.seg button{border-radius:0;padding:5px 10px;margin-left:-1px}.seg button:first-child{border-radius:7px 0 0 7px;margin-left:0}.seg button:last-child{border-radius:0 7px 7px 0}
+.seg button.on{background:var(--acc2);border-color:var(--acc);color:var(--acc);font-weight:600;position:relative}
 /* Erste Schritte */
 .steps{list-style:none;margin:6px 0 0;padding:0}.steps li{display:flex;gap:8px;align-items:center;padding:5px 0}
 .steps .ok{width:20px;height:20px;border-radius:50%;border:2px solid var(--line);flex:none;display:flex;align-items:center;justify-content:center;font-size:12px}
@@ -124,7 +127,11 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
         </div>
         <div class="card">
           <div class="between"><h3 style="margin:0">Meine Schläge</h3><span class="mut" id="sum"></span></div>
-          <input id="flFilter" placeholder="Schlag suchen …" style="margin:8px 0" hidden>
+          <div class="fbar" id="flBar" hidden>
+            <input id="flFilter" type="search" placeholder="Schlag oder Ort/Gemarkung suchen …">
+            <div class="seg" id="flKind"><button data-k="" class="on">Alle</button><button data-k="acker">Acker</button><button data-k="gruenland">Grünland</button></div>
+            <select id="flCrop" title="Nach aktueller Kultur filtern"></select>
+          </div>
           <div class="flist" id="flist"></div>
         </div>
       </div>
