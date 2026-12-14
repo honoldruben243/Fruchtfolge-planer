@@ -49,7 +49,7 @@ function dialog({title,text='',fields=[],ok='OK',cancel='Abbrechen',danger=false
 const confirmDlg=(title,text,ok='Ja',danger=false)=>dialog({title,text,ok,danger}).then(v=>v!==null);
 
 /* ---------- Zustand ---------- */
-let CAT=null,SET=null,FIELDS=[],SEL=null,DETAIL=null,FARM=null,layers={};
+let CAT=null,SET=null,FIELDS=[],SHOWN=[],SEL=null,DETAIL=null,FARM=null,layers={};
 const CROP_COL={WHEAT:'#d4a017',BARLEY:'#e6c35c',RYE:'#a1885a',TRITICALE:'#c9a227',SPELT:'#9c7a12',OAT:'#e8d48f',SPRINGBARLEY:'#efd36a',SPRINGWHEAT:'#ddb33b',
   CANOLA:'#f2de00',SUNFLOWER:'#ffab00',SOYBEAN:'#8bc34a',PEA:'#43a047',FABA_BEAN:'#2e7d32',LENTIL:'#9e9d24',LUPIN:'#5c6bc0',MAIZE:'#ef6c00',SILAGEMAIZE:'#f4511e',
   SORGHUM:'#bf360c',POTATO:'#8d6e63',SUGARBEET:'#ab47bc',CARROT:'#ff7043',BEETROOT:'#ad1457',GREENBEAN:'#66bb6a',SPINACH:'#00897b',ONION:'#c0ca33',
@@ -193,8 +193,9 @@ function drawList(){
   $('flCrop').innerHTML='<option value="*">Alle Kulturen</option>'+crops.map(c=>`<option value="${esc(c)}">${c?esc(cropTitle(c)):'ohne Plan'}</option>`).join('');
   $('flCrop').value=crop;
   const hay=f=>(f.name+' '+(f.place||'')).toLowerCase();
-  const list=FIELDS.filter(f=>(!q||hay(f).includes(q))&&(!kind||f.kind===kind)&&(crop==='*'||(f.target||'')===crop))
+  const list=SHOWN=FIELDS.filter(f=>(!q||hay(f).includes(q))&&(!kind||f.kind===kind)&&(crop==='*'||(f.target||'')===crop))
     .sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
+  $('csvBtn').hidden=!list.length;
   $('flist').innerHTML=FIELDS.length?(list.length?'':'<div class="empty">Keine Schläge passen zum Filter.</div>')+list.map(f=>`<div class="it" data-id="${esc(f.id)}"><span class="dot" style="background:${colorFor(f.target)}"></span>
     <span class="nm"><b>${esc(f.name)}</b><span class="mut">${f.place?esc(f.place)+' · ':''}${num(f.area_ha,2)} ha · ${esc(f.target?cropTitle(f.target):(f.kind==='gruenland'?'Dauergrünland, ohne Plan':'noch kein Plan'))}${f.km!=null?' · '+num(f.km)+' km':''}</span></span><span class="mut">›</span></div>`).join('')
     :'<div class="empty">Noch keine Schläge.<br>Mit <b>„+ Schlag einzeichnen“</b> legst du den ersten an.<br><br>Erst mal nur ausprobieren?<br><button class="pri" id="demoBtn" style="margin-top:6px">Beispielbetrieb laden</button><br><br><button class="link" id="migrateBtn">Bereits Daten vorhanden (frühere Version oder anderer PC)? Daten übernehmen …</button><br><br><small>Deine Daten bleiben in diesem Browser auf diesem Gerät – nichts wird ins Internet hochgeladen.</small></div>';
@@ -205,6 +206,26 @@ function drawList(){
 }
 $('flFilter').oninput=drawList;
 $('flCrop').onchange=drawList;
+
+/* CSV-Export der angezeigten Schläge (Semikolon, Dezimalkomma, UTF-8 mit BOM: öffnet direkt in Excel/LibreOffice). */
+const csvCell=v=>{let s=v==null?'':String(v);if(/^[=+\-@\t\r]/.test(s))s="'"+s;return /[;"\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
+const deDate=iso=>iso?iso.split('-').reverse().join('.'):'';
+function nextTask(d){
+  for(const c of d.cycles){if(c.forecast)continue;const t=c.tasks.find(t=>!t.done&&!t.skipped&&t.kind!=='advisory');if(t)return t}
+  return null;
+}
+$('csvBtn').onclick=async()=>{
+  try{
+    const rows=[['Name','Ort/Gemarkung','Fläche (ha)','Nutzung','Vorfrucht','Kultur','Nächste Arbeit','von','bis']];
+    for(const f of SHOWN){
+      const d=await api('/api/fields/'+f.id),g=f.kind==='gruenland',t=nextTask(d),prev=!g&&d.plan&&d.plan.previous;
+      rows.push([f.name,f.place||'',f.area_ha.toFixed(2).replace('.',','),g?'Dauergrünland':'Acker',prev?cropTitle(prev):'',
+        f.target?cropTitle(f.target):'',t?t.label:'',t?deDate(t.start):'',t?deDate(t.finish):'']);
+    }
+    download(`schlaege-${today()}.csv`,'\uFEFF'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n')+'\r\n','text/csv;charset=utf-8');
+    toast(`${SHOWN.length} Schläge als CSV exportiert`);
+  }catch(e){fail(e)}
+};
 $('flKind').onclick=e=>{const b=e.target.closest('button');if(!b)return;$('flKind').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));drawList()};
 async function migrate(){
   const v=await dialog({title:'Daten übernehmen',text:`Wähle die Datei mit deinen bisherigen Daten:<br>• <b>frühere Version 1.x</b>: Benutzerordner → <b>FruchtfolgePlaner</b> → <b>daten.json</b><br>• <b>anderer PC</b>: eine heruntergeladene Sicherung (fruchtfolge-sicherung-….json) oder deine Datendatei`+
@@ -380,7 +401,7 @@ function renderCycles(){
       <div style="flex:1"><b>${esc(c.title)}</b> <span class="mut">${g?'Jahr':'Ernte'} ${c.year}${c.forecast?' · Vorschau':''}</span></div></div>
       ${c.reasons.slice(0,2).map(r=>`<div class="mut">${esc(r)}</div>`).join('')}
       ${c.warnings.length?`<details${ci===0?'':' '}><summary class="mut">⚠ ${c.warnings.length} Hinweis${c.warnings.length>1?'e':''}</summary>${c.warnings.map(w=>`<div class="note">${esc(w)}</div>`).join('')}</details>`:''}
-      ${ci===0&&nextId?'<div class="mut noprint" style="margin:6px 0 2px">Grün markiert: nächste offene Arbeit. Details beim Darüberfahren.</div>':''}<table><tr><th style="width:26px"></th><th>Arbeit</th><th>Zeitraum</th><th class="num">Std.</th></tr>`;
+      ${ci===0&&nextId?'<div class="mut noprint" style="margin:6px 0 2px">Grün markiert: nächste offene Arbeit. Details beim Darüberfahren.</div>':''}<table><thead><tr><th style="width:26px"></th><th>Arbeit</th><th>Zeitraum</th><th class="num">Std.</th></tr></thead>`;
     for(const t of c.tasks){
       const late=!c.forecast&&!t.done&&!t.skipped&&t.finish<t0&&t.kind!=='advisory';
       const cls=t.done?'done':t.skipped?'skip':t.id===nextId?'next':late?'late':'';

@@ -88,13 +88,20 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
 #toasts{position:fixed;right:16px;bottom:16px;z-index:2000;display:flex;flex-direction:column;gap:6px;pointer-events:none}
 .toast{background:#2b2e27;color:#fff;padding:9px 14px;border-radius:9px;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:360px;animation:tin .2s}
 .toast.err{background:var(--bad)}@keyframes tin{from{opacity:0;transform:translateY(8px)}}
-.printhead{display:none}
+.printhead{display:none}button.small{padding:4px 9px;font-size:12.5px}
 .banner{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--warnbg);color:var(--warn);padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}.banner button{flex:none}.banner.info{background:var(--acc2);color:var(--ink)}
 .det{display:none}tr.next .det,tr.late .det{display:block}
 @media print{
-  body{display:block;overflow:visible;background:#fff;color:#000}#map,header.top,nav.sub,.noprint,#toasts{display:none!important}
-  #panel{width:auto;max-width:none;border:0;display:block}main{overflow:visible;padding:0}.card{box-shadow:none;break-inside:avoid}
-  .printhead{display:block;margin-bottom:8px}.det{display:block!important}.cycle details{display:none}
+  @page{size:A4;margin:12mm 12mm 14mm}
+  :root{--bg:#fff;--card:#fff;--ink:#000;--mut:#555;--line:#ccc;--acc:#2f6b3a;--acc2:#eef4ec;--warn:#7a4500;--warnbg:#fff4e0;--bad:#b3261e}
+  body{display:block;height:auto;overflow:visible;background:#fff;color:#000;font-size:11pt}
+  #map,header.top,nav,.noprint,.banner,#toasts,dialog,button:not(.link){display:none!important}
+  #panel{width:auto;max-width:none;border:0;display:block}main{overflow:visible;padding:0}
+  .card{box-shadow:none;border:0;border-top:2px solid #000;border-radius:0;padding:8px 0 0;margin:0 0 14px}
+  .cycle .head{break-after:avoid}thead{display:table-header-group}tr{break-inside:avoid}
+  button.link{color:inherit;text-decoration:none;padding:0;font:inherit}
+  .badge,tr.next td{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  .printhead{display:block;margin-bottom:10px}.printhead h2{font-size:16pt}.det{display:block!important}.cycle details{display:none}
 }
 </style>
 </head>
@@ -126,7 +133,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
           <div class="mut" id="farmTxt" style="margin-top:6px"></div>
         </div>
         <div class="card">
-          <div class="between"><h3 style="margin:0">Meine Schläge</h3><span class="mut" id="sum"></span></div>
+          <div class="between"><h3 style="margin:0">Meine Schläge</h3><span class="mut" id="sum" style="margin-left:auto"></span><button id="csvBtn" class="small" title="Die angezeigten (gefilterten) Schläge als Tabelle für Excel/LibreOffice herunterladen" hidden>Als CSV exportieren</button></div>
           <div class="fbar" id="flBar" hidden>
             <input id="flFilter" type="search" placeholder="Schlag oder Ort/Gemarkung suchen …">
             <div class="seg" id="flKind"><button data-k="" class="on">Alle</button><button data-k="acker">Acker</button><button data-k="gruenland">Grünland</button></div>
