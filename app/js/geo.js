@@ -9,6 +9,9 @@
 
   const NAME_KEYS = ['name', 'bezeichnung', 'schlag_bez', 'schlagbez', 'schlagbezeichnung', 'feldname',
     'flik', 'schlagnr', 'schlag_nr', 'nr', 'id'];
+  /* Attribute für Ort/Gemarkung (Kleinschreibung); reine Kennziffern werden übersprungen. */
+  const PLACE_KEYS = ['gemarkung', 'gemarkungsname', 'gemarkung_name', 'gemarkung_bez', 'gemark_bez', 'gema_name',
+    'gem_name', 'gemname', 'ort', 'ortsname', 'ortslage', 'ortsteil', 'gemeinde', 'gemeindename', 'gemeinde_name'];
   const EARTH_R = 6371008.8;
   const LAEA = '+proj=laea +lat_0=52 +lon_0=10 +x_0=4321000 +y_0=3210000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs';
   /* Häufige Koordinatensysteme in DE/AT/CH (für GeoJSON mit "crs"-Angabe). */
@@ -117,6 +120,16 @@
     for (const key of NAME_KEYS) if (!empty(lower[key])) return U.pyStr(lower[key]);
     return `Feld ${index}`;
   }
+  function pickPlace(props) {
+    const lower = {};
+    for (const [k, v] of Object.entries(props)) lower[String(k).toLowerCase()] = v;
+    const out = [];
+    for (const key of PLACE_KEYS) {
+      const v = lower[key] === null || lower[key] === undefined ? '' : U.pyStr(lower[key]).trim();
+      if (v && !/^[\d\s./-]+$/.test(v) && !out.some(o => o.toLowerCase() === v.toLowerCase())) out.push(v);
+    }
+    return out.join(', ').slice(0, 80);
+  }
   const looksWgs84 = geom => rings(geom).every(p => p.every(r => r.every(c => c[0] >= -180 && c[0] <= 180 && c[1] >= -90 && c[1] <= 90)));
 
   function centroid(geom) {
@@ -200,7 +213,7 @@
     return feats;
   }
 
-  /* Liest eine Datei (File/Blob mit .name) und liefert [{name, area_ha, geometry, props}]. */
+  /* Liest eine Datei (File/Blob mit .name) und liefert [{name, place, area_ha, geometry, props}]. */
   async function loadFields(file, nameField) {
     const fname = String(file.name || '').toLowerCase();
     const ext = fname.includes('.') ? fname.slice(fname.lastIndexOf('.')) : '';
@@ -236,12 +249,12 @@
       }
       const p = {};
       for (const [k, v] of Object.entries(props || {})) p[k] = U.pyStr(v);
-      fields.push({ name: pickName(props || {}, nameField, fields.length + 1), area_ha: areaOf(geom), geometry: geom, props: p });
+      fields.push({ name: pickName(props || {}, nameField, fields.length + 1), place: pickPlace(props || {}), area_ha: areaOf(geom), geometry: geom, props: p });
     }
     fields.skipped = skipped;
     return fields;
   }
 
-  FFK.geo = { NAME_KEYS, CRS_DEFS, rings, areaHa, areaOf, cleanGeometry, pickName, looksWgs84, centroid, km, mapGeom,
+  FFK.geo = { NAME_KEYS, PLACE_KEYS, CRS_DEFS, rings, areaHa, areaOf, cleanGeometry, pickName, pickPlace, looksWgs84, centroid, km, mapGeom,
     featuresFromGeoJSON, featuresFromKML, loadFields };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
