@@ -1,5 +1,38 @@
 # Änderungen
 
+## Version 2.2 – Nutzungsrichtungen und Grünland-Intensität
+
+**Acker: Kultur und Nutzung / Saatzeit getrennt wählen**
+- Bei der Hauptkultur wird zuerst die Kultur gewählt (z. B. Mais, Gerste, Luzerne), darunter die
+  Nutzungsrichtung bzw. Saatzeit, etwa Körnermais oder Silomais, Winter-, Sommer- oder Braugerste.
+  Bei Kulturen ohne Varianten bleibt das zweite Feld ausgeblendet.
+- Neue Varianten mit eigenem Arbeitsplan:
+  - **Sommergerste (Braugerste):** nur eine Stickstoffgabe, Hinweis zum Proteingehalt.
+  - **Grünroggen (Futter/Biogas):** Ernte als Ganzpflanze im April/Mai, danach z. B. Silomais.
+  - **Triticale (Ganzpflanzensilage, GPS):** Häckseln in der Milch-/Teigreife im Juni/Juli.
+  - **Wintererbsen:** Herbstsaat, Ernte im Juli.
+  - **Luzerne und Kleegras als Gründüngung:** Schröpf- und Mulchschnitte statt Futterabfuhr, zum Schluss
+    „Gründüngung umbrechen / einarbeiten“. Bei Frühjahrssaat liegt der Umbruch im Herbst, bei Saat im
+    August im folgenden Frühjahr.
+- Die Varianten zählen für Anbaupausen und Fruchtfolgebewertung zu ihrer Grundkultur (Kleegras zur
+  Gründüngung nach Kleegras gilt als Wiederholung). „Folgekulturen vorschlagen“ und die Empfehlung
+  schlagen weiterhin nur die Standardkulturen vor; die Varianten lassen sich überall von Hand wählen.
+
+**Dauergrünland: Nutzungsintensität**
+- Neue Auswahl „Nutzungsintensität“. Sie setzt Schnittzahl, ersten Schnitt, Schnittabstand und Konservierung
+  auf Richtwerte, die sich danach noch anpassen lassen:
+  - Extensiv / 1–2 Schnitte (Heu): 2 Schnitte ab 15.06., Abstand 70 Tage, keine Stickstoffgaben zwischen
+    den Schnitten.
+  - Mittel / 3 Schnitte: ab 20.05., Abstand 49 Tage, Silage.
+  - Intensiv / 4+ Schnitte (Silage): 5 Schnitte ab 05.05., Abstand 35 Tage.
+- Die Schnitttermine im Arbeitsplan richten sich danach; jede Stufe bringt eigene Hinweise zum Mähen mit.
+
+**Verträglichkeit**
+- Bestehende Pläne und Sicherungen bleiben unverändert: alle bisherigen Kulturen behalten Kennung, Namen und
+  Arbeitsplan, Grünlandpläne ohne Intensität gelten als „Individuell“. Der Abgleich mit der Python-Referenz
+  liefert weiterhin 2.351 von 2.351 identischen Prüfungen. Die neuen Varianten und Intensitätsstufen gibt es
+  nur in der Browser-Version, nicht in der Python-Referenz.
+
 ## Version 2.1 – online nutzbar und zum Ausprobieren
 
 - **Online-Version:** Der Planer lässt sich über GitHub Pages (oder jeden anderen Webspace) als Internetseite
