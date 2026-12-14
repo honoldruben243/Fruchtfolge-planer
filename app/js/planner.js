@@ -130,7 +130,8 @@
     if (!win) return [tasks, ['Kein nutzbares Saatfenster gefunden.']];
     const [sow, sowEnd] = win;
     if (sow - earliest > 28) warnings.push('Für Vorbereitung und Zeitpuffer wird das nächste ausreichend lange Saatfenster genutzt. Termine prüfen.');
-    const hwin = nextWindow(target.harvest, sow + 56);
+    /* Gründüngung: Umbruch frühestens nach einer Vegetationsperiode (harvest_after), sonst wie bisher 8 Wochen. */
+    const hwin = nextWindow(target.harvest, sow + (target.harvest_after || 56));
     if (!hwin) return [tasks, ['Kein nutzbares Erntefenster gefunden.']];
     const [harvest, harvestEnd] = hwin;
     const nutrient = (tid, kind, label, detail, start, finish, after) => add(tid, kind, label, detail, start, finish, after === undefined ? null : after, true);
@@ -220,7 +221,7 @@
       const k = opt.fertilizer === 'npk' ? 'N' : 'mineral';
       nutrient('n1', k, k === 'N' ? 'Stickstoff: erste Bedarfsgabe' : 'Mineraldünger: erste Gabe',
         'Vorfruchtwirkung, organischen Dünger und aktuellen Bedarf berücksichtigen.', nDate, nDate + 20, 'sow');
-      if (nDate + 28 < harvest - 5) {
+      if ((target.n_max === undefined || target.n_max >= 2) && nDate + 28 < harvest - 5) {
         nutrient('n2', k, k === 'N' ? 'Stickstoff: weitere Bedarfsgabe' : 'Mineraldünger: weitere Gabe',
           'Nur bei weiterem Bedarf, zeitlich getrennt. Keine automatische Sollmenge.',
           nDate + 28, Math.min(nDate + 48, harvest - 5), 'n1');
@@ -230,9 +231,21 @@
       sow + 6, Math.min(sow + 35, harvest - 5), 'sow', true);
     add('scout', 'advisory', 'Bestand kontrollieren', 'Krankheiten, Schädlinge und Befahrbarkeit prüfen (Hinweis, kein Maschinengang).',
       sow + 10, harvest, null, true);
-    const h = add('harvest', 'harvest', target.group === 'cover' ? 'Zwischenfrucht beenden' : `Ernte: ${target.title}`,
-      'Reife und Feuchte entscheiden; das Monatsfenster ersetzt keine Bestandskontrolle.', harvest, harvestEnd, 'sow');
+    if (target.mulch) {
+      /* Gründüngung: Aufwuchs während der Vegetation mulchen (Schröpf-/Pflegeschnitt), keine Abfuhr. */
+      let i = 0;
+      for (let d = sow + 60; d < harvest - 21 && i < 3; d += 45) {
+        if (U.month(d) < 5 || U.month(d) > 9) continue;
+        i++;
+        add(`mulch${i}`, 'mulch', i === 1 ? 'Schröpfschnitt / Mulchen' : `Mulchschnitt ${i}`,
+          'Aufwuchs mulchen und liegen lassen (keine Abfuhr); hält Unkraut kurz und fördert die Leguminosen. Schnitthöhe ca. 8–10 cm.', d, d + 10, 'sow', true);
+      }
+    }
+    const h = add('harvest', 'harvest', target.harvest_label || (target.group === 'cover' ? 'Zwischenfrucht beenden' : `Ernte: ${target.title}`),
+      target.harvest_detail || 'Reife und Feuchte entscheiden; das Monatsfenster ersetzt keine Bestandskontrolle.', harvest, harvestEnd, 'sow');
     if (target.group === 'cover') h.kind = 'mulch';
+    if (target.harvest_kind) h.kind = target.harvest_kind;
+    if (Array.isArray(target.hints)) for (const w of target.hints) warnings.push(w);
     sortTasks(tasks);
     return [tasks, warnings];
   }

@@ -53,7 +53,8 @@ let CAT=null,SET=null,FIELDS=[],SEL=null,DETAIL=null,FARM=null,layers={};
 const CROP_COL={WHEAT:'#d4a017',BARLEY:'#e6c35c',RYE:'#a1885a',TRITICALE:'#c9a227',SPELT:'#9c7a12',OAT:'#e8d48f',SPRINGBARLEY:'#efd36a',SPRINGWHEAT:'#ddb33b',
   CANOLA:'#f2de00',SUNFLOWER:'#ffab00',SOYBEAN:'#8bc34a',PEA:'#43a047',FABA_BEAN:'#2e7d32',LENTIL:'#9e9d24',LUPIN:'#5c6bc0',MAIZE:'#ef6c00',SILAGEMAIZE:'#f4511e',
   SORGHUM:'#bf360c',POTATO:'#8d6e63',SUGARBEET:'#ab47bc',CARROT:'#ff7043',BEETROOT:'#ad1457',GREENBEAN:'#66bb6a',SPINACH:'#00897b',ONION:'#c0ca33',
-  GRASS:'#7cb342',ALFALFA:'#26a69a',CLOVER:'#d81b60',OILSEEDRADISH:'#fff176',MUSTARD:'#fdd835',GRUENLAND:'#4e9a4e'};
+  GRASS:'#7cb342',ALFALFA:'#26a69a',CLOVER:'#d81b60',OILSEEDRADISH:'#fff176',MUSTARD:'#fdd835',GRUENLAND:'#4e9a4e',
+  MALTBARLEY:'#f3dc8a',GREENRYE:'#8fae5a',TRITICALE_GPS:'#b5a03a',WINTERPEA:'#1b5e20',ALFALFA_GREEN:'#4db6ac',CLOVER_GREEN:'#f06292'};
 const colorFor=t=>t?(CROP_COL[t]||'#607d8b'):'#9a9a90';
 const cropTitle=n=>n==='GRUENLAND'?'Dauergrünland':((CAT.crops.find(c=>c.name===n)||{}).title||n);
 
@@ -270,7 +271,44 @@ $('printBtn').onclick=()=>{showSub('plan');setTimeout(()=>window.print(),50)};
 window.addEventListener('beforeprint',()=>{if(SEL)showSub('plan')});
 
 /* --- Plan --- */
-function cropOptions(none){return (none?[['','– keine / unbekannt –']]:[]).concat(CAT.crops.map(c=>[c.name,`${c.title} (${c.group})`]))}
+/* Kulturliste: Varianten (Nutzungsrichtung/Saatzeit) stehen direkt hinter der zugehörigen Kultur. */
+const isVariant=n=>!!(FFK.crops.CROPS[n]&&FFK.crops.CROPS[n].variant);
+function orderedCrops(){
+  const by=new Map(CAT.crops.map(c=>[c.name,c])),out=[],seen=new Set();
+  const push=c=>{if(c&&!seen.has(c.name)){seen.add(c.name);out.push(c)}};
+  for(const c of CAT.crops){
+    if(isVariant(c.name))continue;
+    push(c);
+    const ch=FFK.crops.choiceOf(c.name);if(!ch)continue;
+    const opts=ch.options.map(o=>o[0]);
+    for(let i=opts.indexOf(c.name)+1;i<opts.length&&isVariant(opts[i]);i++)push(by.get(opts[i]));
+  }
+  CAT.crops.forEach(push);
+  return out;
+}
+function cropOptions(none){return (none?[['','– keine / unbekannt –']]:[]).concat(orderedCrops().map(c=>[c.name,`${c.title} (${c.group})`]))}
+/* Hauptkultur: erst die Kultur, dann (falls vorhanden) Nutzungsrichtung bzw. Saatzeit. */
+function targetOptions(){
+  const out=[],seen=new Set();
+  for(const c of orderedCrops()){
+    const ch=FFK.crops.choiceOf(c.name);
+    if(!ch){out.push([c.name,`${c.title} (${c.group})`]);continue}
+    if(seen.has(ch.id))continue;seen.add(ch.id);
+    out.push([ch.options[0][0],`${ch.title} …`]);
+  }
+  return out;
+}
+const targetBase=n=>{const ch=n&&FFK.crops.choiceOf(n);return ch?ch.options[0][0]:(n||'')};
+function syncUse(cur){
+  const box=$('pUseBox'),u=$('pUse');if(!box||!u)return;
+  const ch=FFK.crops.choiceOf($('pTarget').value);
+  box.hidden=!ch;
+  if(!ch){u.innerHTML='';return}
+  const want=ch.options.some(o=>o[0]===cur)?cur:ch.options[0][0];
+  u.innerHTML=ch.options.map(([v,t])=>`<option value="${esc(v)}"${v===want?' selected':''}>${esc(t)}</option>`).join('');
+}
+function setTarget(n){if(!$('pTarget'))return;$('pTarget').value=targetBase(n);syncUse(n)}
+const targetValue=()=>{const u=$('pUse');return u&&!$('pUseBox').hidden&&u.value?u.value:$('pTarget').value};
 let HIST=[];
 function renderPlan(){
   const d=DETAIL,g=d.kind==='gruenland';
@@ -285,7 +323,9 @@ function renderPlan(){
   $('pRed').onchange=async()=>{try{await post(`/api/fields/${SEL}/flags`,{red:$('pRed').checked});saved();await loadDetail(false)}catch(e){fail(e)}};
   $('planForm').onsubmit=e=>e.preventDefault();
   $('planForm').addEventListener('change',savePlan);
-  if(!g){HIST=(p.history||[]).map(x=>({...x}));renderHist();$('histAdd').onclick=addHist;$('sugBtn').onclick=suggestRot}
+  if(!g){HIST=(p.history||[]).map(x=>({...x}));renderHist();$('histAdd').onclick=addHist;$('sugBtn').onclick=suggestRot;
+    $('pTarget').addEventListener('change',()=>syncUse(''))}
+  else $('gLevel').addEventListener('change',applyGrassLevel);
   renderCycles();
 }
 function arableForm(p){
@@ -293,7 +333,8 @@ function arableForm(p){
   return `${!p.target?'<div class="info">Wähle Vorfrucht und Kultur – oder lass dir unter <b>Empfehlung</b> passende Kulturen vorschlagen.</div>':''}
   <fieldset><legend>Anbau</legend>
   <div class="row"><div><label class="f">Vorfrucht (zuletzt geerntet)</label>${sel('pPrev',cropOptions(true),p.previous)}</div>
-  <div><label class="f">Kultur, die angebaut wird</label>${sel('pTarget',[['','– bitte wählen –'],...cropOptions(false)],p.target)}</div></div>
+  <div><label class="f">Kultur, die angebaut wird</label>${sel('pTarget',[['','– bitte wählen –'],...targetOptions()],targetBase(p.target))}</div></div>
+  <div id="pUseBox"${FFK.crops.choiceOf(p.target)?'':' hidden'}><label class="f">Nutzung / Saatzeit ${help('Nutzungsrichtung bzw. Saatzeit der Kultur: bestimmt Saat- und Erntefenster sowie Arbeitsgänge im Plan.')}</label>${sel('pUse',(FFK.crops.choiceOf(p.target)||{options:[]}).options,p.target)}</div>
   <label class="f">Planung ab ${help('Ab wann geplant wird: Ernte der Vorfrucht bzw. Übernahme der Fläche.')}</label><input type="date" id="pStart" value="${esc(p.start||today())}">
   </fieldset>
   <fieldset><legend>Folgekulturen (Fruchtfolge)</legend>
@@ -313,12 +354,19 @@ function grassForm(p){
   const y=p.year||new Date().getFullYear(),fc=p.first_cut||'05-15';
   return `<fieldset><legend>Nutzung</legend><div class="row"><div><label class="f">Planungsjahr</label><input type="number" id="gYear" min="2000" max="2100" value="${y}"></div>
   <div><label class="f">Art</label>${sel('gUse',Object.entries(CAT.grass_use),p.use||'wiese')}</div></div>
+  <div class="row"><div><label class="f">Nutzungsintensität ${help('Setzt Schnittzahl, ersten Schnitt, Schnittabstand und Konservierung auf praxisübliche Richtwerte. Die Werte darunter lassen sich danach anpassen.')}</label>${sel('gLevel',[['','Individuell (Werte unten)'],...Object.entries(FFK.grassland.INTENSITY).map(([k,v])=>[k,v.title])],p.intensity||'')}</div></div>
   <div class="row"><div><label class="f">Schnitte pro Jahr</label>${sel('gCuts',[0,1,2,3,4,5].map(n=>[n,n]),p.cuts??3)}</div>
   <div><label class="f">Erster Schnitt</label><input type="date" id="gFirst" value="${y}-${esc(fc)}"></div></div>
   <div class="row"><div><label class="f">Tage zwischen Schnitten</label><input type="number" id="gInt" min="21" max="90" value="${p.interval||42}"></div>
   <div><label class="f">Konservierung</label>${sel('gProd',Object.entries(CAT.grass_product),p.product||'silage')}</div>
   <div><label class="f">Düngung</label>${sel('gFert',[['mineral','Mineraldünger'],['npk','N/P/K getrennt']],p.fertilizer||'mineral')}</div></div>
   <div class="grid2">${chk('gSoilT','Bodenprobe im Frühjahr',p.soil_sample!==false)}${chk('gOrg','Gülle/Gärrest im Frühjahr',p.organic)}${chk('gOver','Nachsaat bei Lücken',p.overseed!==false)}</div></fieldset>`;
+}
+/* Intensitätsstufe gewählt: Richtwerte in die Felder übernehmen (anschließend speichert das Formular). */
+function applyGrassLevel(){
+  const v=FFK.grassland.INTENSITY[$('gLevel').value];if(!v)return;
+  $('gCuts').value=String(v.cuts);$('gInt').value=v.interval;$('gProd').value=v.product;
+  $('gFirst').value=`${$('gYear').value||new Date().getFullYear()}-${v.first_cut}`;
 }
 function renderHist(){
   const t=$('histTbl');if(!t)return;
@@ -333,10 +381,10 @@ function addHist(){const ys=HIST.map(x=>+x.year).filter(Boolean);const st=+(($('
 function planBody(){
   if(DETAIL.kind==='gruenland'){
     const f=$('gFirst').value||`${$('gYear').value}-05-15`;
-    return {year:+$('gYear').value,use:$('gUse').value,cuts:+$('gCuts').value,first_cut:f.slice(5,10),interval:+$('gInt').value,product:$('gProd').value,
+    return {year:+$('gYear').value,use:$('gUse').value,intensity:$('gLevel').value||null,cuts:+$('gCuts').value,first_cut:f.slice(5,10),interval:+$('gInt').value,product:$('gProd').value,
       fertilizer:$('gFert').value,soil_sample:$('gSoilT').checked,organic:$('gOrg').checked,overseed:$('gOver').checked};
   }
-  return {previous:$('pPrev').value||null,target:$('pTarget').value,start:$('pStart').value||today(),
+  return {previous:$('pPrev').value||null,target:targetValue(),start:$('pStart').value||today(),
     options:{tillage:$('pTill').value,work_days:+$('pWork').value,fertilizer:$('pFert').value,stones:$('pStones').checked,cover:$('pCover').checked,organic:$('pOrg').checked,soil_sample:$('pSoilT').checked},
     rotation:[0,1,2].map(i=>$('pRot'+i).value).filter(Boolean),history:HIST.filter(h=>h.crop&&h.year).map(h=>({crop:h.crop,year:+h.year}))};
 }
@@ -348,7 +396,7 @@ async function doSavePlan(){
   const old=d.plan||{},prog=Object.values(old.progress||{}).some(x=>x.done);
   if(prog&&d.kind!=='gruenland'&&(old.target!==b.target||(old.previous||null)!==b.previous||old.start!==b.start)){
     if(!await confirmDlg('Arbeitsplan neu beginnen?','Kultur, Vorfrucht oder Startdatum wurden geändert. Bereits abgehakte Arbeiten werden dabei zurückgesetzt.','Ändern',true)){
-      $('pTarget').value=old.target;$('pPrev').value=old.previous||'';$('pStart').value=old.start;return}
+      setTarget(old.target);$('pPrev').value=old.previous||'';$('pStart').value=old.start;return}
   }
   await post(`/api/fields/${SEL}/plan`,b);saved();
   if($('sugBtn'))$('sugBtn').disabled=false;
@@ -474,7 +522,7 @@ async function runRecommend(){
       <details><summary class="mut" style="margin:6px 0">Weitere Kulturen (${rest.length}), absteigend bewertet</summary>${rest.map(it=>recItem(it,slot,false)).join('')}</details>
       <div class="mut">${esc(r.disclaimer)}</div>`;
     out.querySelectorAll('[data-take]').forEach(b=>b.onclick=async ev=>{ev.preventDefault();ev.stopPropagation();
-      const id=slot===0?'pTarget':'pRot'+(slot-1);if(!$(id))return;$(id).value=b.dataset.take;
+      const id=slot===0?'pTarget':'pRot'+(slot-1);if(!$(id))return;if(slot===0)setTarget(b.dataset.take);else $(id).value=b.dataset.take;
       await savePlan();showSub('plan');toast(`${cropTitle(b.dataset.take)} übernommen`)});
   }catch(e){if(seq===recSeq)out.innerHTML=`<div class="note">${esc(e.message)}</div>`}
 }
