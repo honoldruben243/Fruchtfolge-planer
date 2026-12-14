@@ -97,17 +97,12 @@ Ohne Internet funktionieren Planung, Empfehlung, Speichern und Drucken. Internet
 - **Ortssuche:** Nominatim, ersatzweise Photon.
 - **Klimawerte:** Open-Meteo.
 
-## Eigene Kopie online stellen
-
-Der Planer besteht nur aus festen Dateien und läuft auf jedem Webspace, z. B. kostenlos über GitHub Pages:
-Repository anlegen, alle Dateien hochladen, unter *Settings → Pages* die Quelle „Deploy from a branch“, Zweig
-`main`, Ordner `/ (root)` wählen. Nach ein bis zwei Minuten ist er unter
-`https://NAME.github.io/REPOSITORY/` erreichbar. Eine Synchronisation zwischen Geräten ist noch nicht eingebaut.
 
 ## Hinweise
 
 Termine, Anbaupausen, Sperrfristen und Bewertungen sind Richtwerte für Mitteleuropa. Sie ersetzen weder Beratung
-noch Düngebedarfsermittlung. Der Rechtsstand der Düngehinweise steht unter *Betrieb*.
+noch Düngebedarfsermittlung. Der Rechtsstand der Düngehinweise steht unter *Betrieb*.Ich Übernehmen AUSDRÜCKLICH
+keine Rechtliche Verantwortung auf Korrektheit!
 
 ---
 
