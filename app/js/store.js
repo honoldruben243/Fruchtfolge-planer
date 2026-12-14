@@ -255,7 +255,32 @@
       const s = f.site || {};
       return Object.values(s).some(v => !(v === null || v === undefined || v === '' || v === false || v === 0));
     }
-    recommendation(fid, body) {
+    /* Klimakennwerte (Open-Meteo) am Schlag speichern; null bzw. leer entfernt sie. */
+    setClimate(fid, climate) {
+      const f = this.field(fid);
+      if (!f) return null;
+      if (climate === null || climate === undefined) {
+        delete f.climate;
+        this.save();
+        return {};
+      }
+      const c = A.cleanClimate(climate);
+      if (!c) throw new VE('Klimadaten unvollständig');
+      if (!c.fetched) c.fetched = U.iso(U.today());
+      f.climate = c;
+      this.save();
+      return c;
+    }
+    /* Standort- und Klimahinweise zu einer Empfehlung (rec aus recommendation). Fehlende oder defekte
+       Klimadaten führen nur zu statischen Hinweisen, nie zu einem Fehler. */
+    localHints(fid, rec) {
+      const f = this.field(fid);
+      if (!f || !rec) return null;
+      let c = null;
+      try { c = A.cleanClimate(f.climate); } catch (e) { c = null; }
+      return A.localHints(rec.site, c, f.area_ha, rec.items);
+    }
+    recommendation(fid, body, opts) {
       body = body || {};
       const f = this.field(fid);
       if (!f) return null;
@@ -273,6 +298,11 @@
         const planned = !!(first && P.find(first.tasks, 'ccEnd'));
         if (first && !planned) hints.unshift(...first.warnings.filter(w => w.startsWith('Zwischenfrucht')));
         res.catch_crop = { key: plan.catch_crop, title: P.CATCH_CROPS[plan.catch_crop], planned, hints };
+      }
+      if (opts && opts.local) {
+        const loc = this.localHints(fid, res);
+        res.local = { hints: loc.general, climate: loc.climate };
+        for (const it of res.items) it.local = loc.crops[it.crop] || [];
       }
       return res;
     }

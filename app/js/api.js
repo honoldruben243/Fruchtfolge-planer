@@ -73,8 +73,12 @@
         return s !== null ? ok(s) : notFound('Feld nicht gefunden');
       }
       if ((m = /^\/api\/fields\/([^/]+)\/recommend$/.exec(p))) {
-        const rec = store.recommendation(m[1], b);
+        const rec = store.recommendation(m[1], b, { local: true });
         return rec !== null ? ok(rec) : notFound('Feld nicht gefunden');
+      }
+      if ((m = /^\/api\/fields\/([^/]+)\/climate$/.exec(p))) {
+        const c = store.setClimate(m[1], U.has(b, 'climate') ? b.climate : null);
+        return c !== null ? ok(c) : notFound('Feld nicht gefunden');
       }
       if ((m = /^\/api\/fields\/([^/]+)\/task$/.exec(p))) {
         return r(store.mark(m[1], U.pyStr(U.has(b, 'task_id') ? b.task_id : ''), b.done, b.skipped));

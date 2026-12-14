@@ -322,6 +322,273 @@
     };
   }
 
+  /* ---------- Standort- und Klimahinweise je Schlag ----------
+     Ergänzen die Empfehlung um konkrete Hinweise aus Schlagdaten (Bodenart, Hanglage, Größe) und – falls abgerufen –
+     aus Open-Meteo-Tageswerten (Temperatur, Tiefsttemperatur, Niederschlag). Die Punkte der Empfehlung bleiben
+     unverändert (identisch mit der Python-Referenz); ohne Klimadaten entstehen nur die statischen Hinweise. */
+  const HEAVY = new Set(A.heavy || []);
+  /* Frostempfindliche Sommerungen: Schwelle der Lufttemperatur (2 m), ab der Spätfrost nach dem Auflauf schadet. */
+  const FROST_SENSITIVE = { GREENBEAN: 0, SOYBEAN: 0, SORGHUM: 0, POTATO: 0, MAIZE: -2, SILAGEMAIZE: -2, SUNFLOWER: -2, SUGARBEET: -2, BEETROOT: -2 };
+  const WARM_START = new Set(['MAIZE', 'SILAGEMAIZE', 'SOYBEAN', 'SUNFLOWER', 'SORGHUM', 'GREENBEAN']);
+  const WINTER_TENDER = new Set(['BARLEY', 'CANOLA']);
+  const DEEP_ROOTED = new Set(['ALFALFA', 'SORGHUM', 'RYE', 'SUNFLOWER']);
+  /* Tage von der Saat (Kartoffel: Pflanzung) bis zum Auflauf, grob */
+  const EMERGE_DAYS = { POTATO: 25, SUGARBEET: 18, BEETROOT: 18 };
+  const SEEDLING_TOLERANT = new Set(['SUGARBEET', 'BEETROOT']);
+  const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const MONTH_START = MONTH_DAYS.reduce((a, d, i) => (a.push(a[i] + d), a), [0]);
+  const MONTH_NAMES = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  const FROST_FROM = 1, FROST_TO = MONTH_START[6]; /* Spätfrost: 1. Januar bis 30. Juni */
+
+  /* Tag im Jahr (1–365) ohne Schalttag; der 29.02. zählt wie der 01.03. */
+  const doyOf = (mo, d) => MONTH_START[mo - 1] + Math.min(d, MONTH_DAYS[mo - 1]) + (mo === 2 && d === 29 ? 1 : 0);
+  function doyIso(iso) {
+    const m = /^\d{4}-(\d{2})-(\d{2})/.exec(String(iso || ''));
+    return m ? doyOf(+m[1], +m[2]) : null;
+  }
+  function ddmm(doy) {
+    doy = Math.max(1, Math.min(365, Math.round(doy)));
+    let mo = 0;
+    while (mo < 11 && doy > MONTH_START[mo + 1]) mo++;
+    const d = doy - MONTH_START[mo];
+    return `${String(d).padStart(2, '0')}.${String(mo + 1).padStart(2, '0')}.`;
+  }
+  const finite = v => (typeof v === 'number' && isFinite(v) ? v : null);
+  const mean = xs => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  const sentence = t => (t.endsWith('.') ? t : t + '.');
+  const quantile = (xs, q) => { const s = xs.slice().sort((a, b) => a - b); return s.length ? s[Math.max(0, Math.ceil(q * s.length) - 1)] : null; };
+
+  /* Wertet Open-Meteo-Tageswerte (daily.time, temperature_2m_mean, temperature_2m_min, precipitation_sum) aus.
+     Nur (nahezu) vollständige Jahre zählen; mit weniger als 3 Jahren gibt es keine Auswertung (null). */
+  function climateStats(daily) {
+    if (!U.isObj(daily) || !Array.isArray(daily.time)) return null;
+    const T = daily.time, tm = daily.temperature_2m_mean || [], tn = daily.temperature_2m_min || [], pr = daily.precipitation_sum || [];
+    const years = new Map();
+    for (let i = 0; i < T.length; i++) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(T[i]));
+      if (!m) continue;
+      const y = +m[1], mo = +m[2];
+      if (!years.has(y)) years.set(y, []);
+      years.get(y).push({ mo, doy: doyOf(mo, +m[3]), t: finite(tm[i]), tn: finite(tn[i]), p: finite(pr[i]) });
+    }
+    const per = [];
+    for (const [y, days] of [...years.entries()].sort((a, b) => a[0] - b[0])) {
+      if (days.filter(d => d.t !== null && d.p !== null).length < 330) continue;
+      const sumP = f => days.filter(d => d.p !== null && f(d)).reduce((a, d) => a + d.p, 0);
+      const tAll = days.filter(d => d.t !== null).map(d => d.t);
+      const tSpring = days.filter(d => d.t !== null && (d.mo === 3 || d.mo === 4)).map(d => d.t);
+      const withMin = days.filter(d => d.tn !== null);
+      const lastBelow = thr => withMin.filter(d => d.doy >= FROST_FROM && d.doy <= FROST_TO && d.tn < thr).reduce((a, d) => Math.max(a, d.doy), 0);
+      let spell = 0, run = 0;
+      for (const d of days) {
+        if (d.mo < 4 || d.mo > 6) continue;
+        run = d.p !== null && d.p < 1 ? run + 1 : 0;
+        spell = Math.max(spell, run);
+      }
+      per.push({
+        y, temp: mean(tAll), precip: sumP(() => true) * 365 / days.filter(d => d.p !== null).length,
+        summer: sumP(d => d.mo >= 6 && d.mo <= 8), veg: sumP(d => d.mo >= 4 && d.mo <= 9),
+        spring: sumP(d => d.mo === 3 || d.mo === 4), springT: mean(tSpring), autumn: sumP(d => d.mo === 9 || d.mo === 10),
+        heavy: days.filter(d => d.mo >= 5 && d.mo <= 8 && d.p !== null && d.p >= 20).length, spell,
+        frostDays: withMin.filter(d => d.tn < 0).length, tmin: withMin.length ? Math.min(...withMin.map(d => d.tn)) : null,
+        hasMin: withMin.length >= 330, lf0: lastBelow(0), lf2: lastBelow(-2),
+      });
+    }
+    if (per.length < 3) return null;
+    const avg = (k, d) => U.round(mean(per.map(x => x[k]).filter(v => v !== null)), d || 0);
+    const mins = per.filter(x => x.hasMin);
+    const out = {
+      from: per[0].y, to: per[per.length - 1].y, years: per.length,
+      temp: avg('temp', 1), precip: avg('precip'), summer_precip: avg('summer'), veg_precip: avg('veg'),
+      spring_precip: avg('spring'), spring_temp: avg('springT', 1), autumn_precip: avg('autumn'),
+      heavy_rain_days: avg('heavy', 1), dry_spell: avg('spell'),
+    };
+    if (mins.length >= 3) {
+      out.frost_days = U.round(mean(mins.map(x => x.frostDays)));
+      out.tmin_year = U.round(mean(mins.map(x => x.tmin)), 1);
+      out.last_frost = mins.map(x => x.lf0);
+      out.last_frost_2 = mins.map(x => x.lf2);
+    }
+    return out;
+  }
+
+  /* Prüft gespeicherte bzw. übergebene Klimakennwerte; ungültige oder unvollständige Daten ergeben null (kein Fehler). */
+  function cleanClimate(c) {
+    if (!U.isObj(c)) return null;
+    const n = (k, lo, hi) => { const v = finite(typeof c[k] === 'string' ? Number(c[k]) : c[k]); return v !== null && v >= lo && v <= hi ? v : null; };
+    const out = {
+      from: n('from', 1900, 2200), to: n('to', 1900, 2200), years: n('years', 1, 200),
+      temp: n('temp', -20, 35), precip: n('precip', 0, 6000), summer_precip: n('summer_precip', 0, 3000),
+      veg_precip: n('veg_precip', 0, 5000), spring_precip: n('spring_precip', 0, 2000), spring_temp: n('spring_temp', -20, 30),
+      autumn_precip: n('autumn_precip', 0, 2000), heavy_rain_days: n('heavy_rain_days', 0, 100), dry_spell: n('dry_spell', 0, 120),
+      frost_days: n('frost_days', 0, 366), tmin_year: n('tmin_year', -60, 30),
+    };
+    for (const k of ['from', 'to', 'years', 'temp', 'precip', 'summer_precip', 'veg_precip', 'spring_precip', 'spring_temp',
+      'autumn_precip', 'heavy_rain_days', 'dry_spell']) if (out[k] === null) return null;
+    for (const k of ['last_frost', 'last_frost_2']) {
+      const xs = c[k];
+      out[k] = Array.isArray(xs) && xs.length && xs.length <= 200 && xs.every(v => Number.isInteger(v) && v >= 0 && v <= 366) ? xs.slice() : null;
+    }
+    if (typeof c.fetched === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.fetched)) out.fetched = c.fetched;
+    return out;
+  }
+
+  /* Hinweise für einen Schlag. s: (effektive) Standortangaben, climate: Kennwerte aus climateStats oder null,
+     area: Schlaggröße in ha, items: Empfehlungsliste (Kultur und frühester Saattermin).
+     Ergebnis: { general: [...], crops: { KULTUR: [...] }, climate: Kennwerte|null } */
+  function localHints(s, climate, area, items) {
+    s = s || {};
+    const c = cleanClimate(climate);
+    const st = s.soil_type || '', heavy = HEAVY.has(st), light = LIGHT.has(st);
+    const ha = finite(area);
+    const general = [], crops = {};
+    const add = (name, txt) => { (crops[name] = crops[name] || []).push(txt); };
+    const n = c ? c.years : 0;
+
+    /* Klimakennwerte und Einordnung */
+    const dry = c && c.summer_precip !== null && !s.irrigation && (c.summer_precip < 180 || (c.veg_precip !== null && c.veg_precip < 300));
+    const wetSpring = c && c.spring_precip !== null && c.spring_precip > 130;
+    const coolSpring = c && c.spring_temp !== null && c.spring_temp < 6;
+    const wetAutumn = c && c.autumn_precip !== null && c.autumn_precip > 150;
+    const stormy = c && c.heavy_rain_days !== null && c.heavy_rain_days >= 2;
+    const lf0 = c && c.last_frost, lateYears = lf0 ? lf0.filter(d => d >= doyOf(5, 1)).length : 0;
+    if (c) {
+      general.push(`Klima ${c.from}–${c.to} am Schlag (Open-Meteo, Reanalyse): Ø ${fmt(c.temp, 1)} °C, ${fmt(c.precip)} mm/Jahr, ` +
+        sentence(`davon ${fmt(c.summer_precip)} mm Juni–August` + (lf0 ? `; letzter Frost im Mittel am ${ddmm(quantile(lf0, 0.5))}` : '')));
+      if (dry) {
+        general.push(`Trockenheitsrisiko: Im Sommer fallen im Mittel nur ${fmt(c.summer_precip)} mm (Juni–August), ` +
+          `${fmt(c.veg_precip)} mm von April bis September${light ? ` – auf ${st} mit wenig Wasserspeicher besonders kritisch` : ''}. ` +
+          'Früh räumende Winterungen und trockenheitstolerante Kulturen sind im Vorteil; Wasser sparend bearbeiten.');
+      }
+      if (c.dry_spell !== null && c.dry_spell >= 18 && !s.irrigation) {
+        general.push(`Frühjahrstrockenheit: Die längste Phase ohne nennenswerten Regen (April–Juni) dauert im Mittel ${fmt(c.dry_spell)} Tage – ` +
+          'Saatbett rückverfestigen, Bodenwasser schonen, Sommerungen nicht zu spät säen.');
+      }
+      if (lf0 && (lateYears / lf0.length >= 0.3 || quantile(lf0, 0.5) >= doyOf(4, 25))) {
+        general.push(`Spätfrostlage: Letzter Frost (unter 0 °C) im Mittel am ${ddmm(quantile(lf0, 0.5))}, in ${lateYears} von ${lf0.length} Jahren ` +
+          `nach dem 01.05. (spätestens ${ddmm(Math.max(...lf0))}). Frostempfindliche Sommerungen (Mais, Soja, Bohnen, Kartoffeln) nicht zu früh legen.`);
+      }
+      if (wetSpring || coolSpring) {
+        const what = [wetSpring ? `nass (${fmt(c.spring_precip)} mm im März–April)` : '', coolSpring ? `kühl (Ø ${fmt(c.spring_temp, 1)} °C im März–April)` : ''].filter(Boolean).join(' und ');
+        general.push(`Frühjahr ${what}: Boden trocknet und erwärmt sich spät – Befahrbarkeit und Saattermine im Frühjahr knapper` +
+          `${heavy || s.waterlogging ? `, auf ${heavy ? st : 'staunassem Boden'} besonders` : ''}. Nur bei abgetrocknetem Boden befahren.`);
+      }
+      if (wetAutumn && (heavy || s.waterlogging)) {
+        general.push(`Nasser Herbst (${fmt(c.autumn_precip)} mm im September–Oktober) auf ${heavy ? st : 'staunassem Boden'}: ` +
+          'Späte Ernten und Herbstsaaten werden oft schwierig – Kulturen mit früher Ernte bevorzugen, Herbstsaat rechtzeitig.');
+      }
+      if (stormy && s.erosion) {
+        general.push(`Starkregen: Im Mittel ${fmt(c.heavy_rain_days, 1)} Tage mit mindestens 20 mm Regen zwischen Mai und August – ` +
+          'auf der Hanglage hohes Abtragsrisiko bei offenem Boden.');
+      }
+      if (c.tmin_year !== null && c.tmin_year <= -15) {
+        general.push(`Strenge Winter: Tiefstwert im Mittel ${fmt(c.tmin_year, 1)} °C pro Winter – Auswinterungsrisiko bei Wintergerste und Raps (Kahlfrost).`);
+      }
+    } else {
+      general.push('Für klimabezogene Hinweise (Trockenheit, Spätfrost, nasses Frühjahr) „Klimawerte für diesen Schlag schätzen“ nutzen. ' +
+        'Ohne Klimadaten beruhen die Hinweise nur auf den Standortangaben.');
+    }
+
+    /* Statische Schlagdaten */
+    if (heavy) {
+      general.push(`Schwerer Boden (${st}): kurzes Zeitfenster für Bearbeitung und Befahrung im Frühjahr und Herbst – ` +
+        'nur bei abgetrocknetem Boden fahren, Reifendruck senken, Herbstfurche/Frostgare für Sommerungen nutzen.');
+    } else if (light && !s.irrigation && !dry) {
+      general.push(`Leichter Boden (${st}): geringe Wasserspeicherung – in trockenen Frühsommern leiden vor allem spät räumende Sommerungen.`);
+    }
+    if (s.erosion) {
+      const big = ha !== null && ha >= 5;
+      general.push('Hanglage/erosionsgefährdet: quer zum Hang bewirtschaften, Mulch- oder Direktsaat und Zwischenfrüchte nutzen' +
+        (big ? `; bei ${fmt(ha, 1)} ha lange Fließwege – mit Grünstreifen oder Schlagteilung unterbrechen` : '') +
+        '. Erosionsgefährdungsklasse (GLÖZ 5) im Agrarantrag prüfen.');
+    }
+    if (ha !== null && ha >= 20 && (heavy || s.waterlogging)) {
+      general.push(`Große Fläche (${fmt(ha, 1)} ha) bei begrenzter Befahrbarkeit: Schlagkraft für kurze Arbeitsfenster einplanen ` +
+        'oder Kulturen mit unterschiedlichen Saat- und Ernteterminen kombinieren.');
+    }
+
+    /* Kulturbezogene Hinweise */
+    for (const it of items || []) {
+      const name = it.crop, crop = CROPS[name], p = PROFILES[name];
+      if (!crop || !p) continue;
+      const sowMin = crop.sow.length ? Math.min(...crop.sow) : null, harvMax = crop.harvest.length ? Math.max(...crop.harvest) : null;
+      const springSown = sowMin !== null && sowMin >= 3 && sowMin <= 6 && name !== 'ALFALFA' && name !== 'CLOVER';
+      const autumnSown = sowMin !== null && sowMin >= 8;
+      const row = ROW_CROPS.has(name);
+
+      /* Erosion: Hanglage + Reihenkultur */
+      if (s.erosion && row) {
+        let t = `Hanglage + Reihenkultur: Der Boden bleibt bis zum Reihenschluss (etwa Juni) offen`;
+        if (c && c.heavy_rain_days !== null) t += ` – im Mittel ${fmt(c.heavy_rain_days, 1)} Starkregentage (≥ 20 mm) von Mai bis August`;
+        t += '. Mulch- oder Direktsaat, Untersaat und Reihen quer zum Hang';
+        if (ha !== null && ha >= 5) t += `; auf ${fmt(ha, 1)} ha Erosionsschutzstreifen oder Schlagteilung`;
+        add(name, t + '.');
+      }
+
+      /* Spätfrost nach dem Auflauf */
+      if (c && U.has(FROST_SENSITIVE, name) && it.sow) {
+        const thr = FROST_SENSITIVE[name], list = thr === 0 ? c.last_frost : c.last_frost_2;
+        const sowDoy = doyIso(it.sow);
+        if (list && sowDoy !== null && sowDoy <= FROST_TO) {
+          const days = U.has(EMERGE_DAYS, name) ? EMERGE_DAYS[name] : 14, emerge = sowDoy + days;
+          const hits = list.filter(d => d > emerge).length;
+          if (hits) {
+            const verb = name === 'POTATO' ? 'Pflanzung' : 'Saat';
+            const q = quantile(list, 0.8), ok = list.filter(d => d <= q).length;
+            let t = `Spätfrost: Bei ${verb} ab ${ddmm(sowDoy)} (Auflauf etwa ${ddmm(emerge)}) gab es in ${hits} von ${list.length} Jahren danach noch Frost ` +
+              `unter ${thr === 0 ? '0' : '−2'} °C (zuletzt am ${ddmm(Math.max(...list))}). Nach dem ${ddmm(q)} blieb es in ${ok} von ${list.length} Jahren frostfrei.`;
+            if (SEEDLING_TOLERANT.has(name)) t += ' Keimlinge sind bis etwa zum 4-Blatt-Stadium frostempfindlich – Saattermin an der Wetterprognose ausrichten.';
+            else if (q - days >= sowDoy + 5) t += ` ${verb} möglichst nicht vor ca. ${ddmm(q - days)}`;
+            add(name, sentence(t));
+          }
+        }
+      }
+
+      /* Kühles/nasses Frühjahr bzw. schwerer Boden bei Frühjahrsaussaat */
+      if (springSown && sowMin <= 4 && (wetSpring || coolSpring || (heavy && sowMin === 3))) {
+        if (c && (wetSpring || coolSpring)) {
+          const why = [wetSpring ? `${fmt(c.spring_precip)} mm` : '', coolSpring ? `Ø ${fmt(c.spring_temp, 1)} °C` : ''].filter(Boolean).join(', ');
+          add(name, `${wetSpring ? 'Nasses' : 'Kühles'} Frühjahr (${why} im März–April): Aussaat ${MONTH_NAMES[sowMin - 1]} oft erst verspätet möglich` +
+            (heavy ? ` – auf ${st} Strukturschäden durch zu frühes Befahren vermeiden` : '') + '.');
+        } else if (heavy) {
+          add(name, `Frühjahrsaussaat auf ${st}: erst bei abgetrocknetem Boden säen; Herbstfurche oder Mulchsaat erleichtern das Saatbett.`);
+        }
+      }
+      if (c && coolSpring && WARM_START.has(name)) {
+        add(name, `Kühles Frühjahr (Ø ${fmt(c.spring_temp, 1)} °C im März–April): Saat erst bei rund 8–10 °C Bodentemperatur, sonst verzögerter Auflauf.`);
+      }
+
+      /* Trockenheit */
+      if (dry) {
+        if (springSown && harvMax !== null && harvMax >= 8 && p.water >= 550) {
+          add(name, `Trockenheitsrisiko: ${fmt(c.summer_precip)} mm Niederschlag Juni–August bei einem Wasserbedarf von ≈ ${p.water} mm – ` +
+            `Ertragseinbußen in trockenen Jahren wahrscheinlich${light ? ` (auf ${st} verstärkt)` : ''}; Beregnung oder frühe Sorte prüfen.`);
+        } else if (autumnSown && harvMax !== null && harvMax <= 8 && name !== 'SPELT') {
+          add(name, 'Winterung nutzt die Winterfeuchte und ist vor der Sommertrockenheit weitgehend abgereift.');
+        } else if (DEEP_ROOTED.has(name)) {
+          add(name, 'Tief wurzelnd bzw. trockenheitstolerant – kommt mit dem trockenen Sommer vergleichsweise gut zurecht.');
+        }
+      }
+
+      /* Späte Ernte auf schwerem oder staunassem Boden */
+      if (row && harvMax !== null && harvMax >= 9 && (heavy || s.waterlogging)) {
+        add(name, `Späte Ernte bzw. Rodung (bis ${MONTH_NAMES[harvMax - 1]}) auf ${heavy ? st : 'staunassem Boden'}: Befahrbarkeit oft eingeschränkt` +
+          (c && wetAutumn ? ` – im Mittel ${fmt(c.autumn_precip)} mm im September–Oktober` : '') + '; bodenschonende Technik und Reifendruck beachten.');
+      }
+
+      /* Winterhärte */
+      if (c && c.tmin_year !== null && c.tmin_year <= -15 && WINTER_TENDER.has(name)) {
+        add(name, `Kahlfrost: Tiefstwert im Mittel ${fmt(c.tmin_year, 1)} °C – winterharte Sorte und gute Vorwinterentwicklung anstreben.`);
+      }
+
+      /* Schlaggröße */
+      if (ha !== null && ha < 2 && (row || U.has(CONTRACT, name))) {
+        add(name, `Kleiner Schlag (${fmt(ha, 2)} ha): hoher Anteil an Rüst- und Wendezeiten; Spezialtechnik bzw. viele Überfahrten verteuern die Kultur je Hektar.`);
+      }
+    }
+    return { general, crops, climate: c };
+  }
+
   /* Bodenversorgung je Kandidat für die Empfehlung an Position `slot`: {Kultur: [{warn, text}]}.
      Nur Hinweise – Punkte und Reihenfolge der Empfehlung bleiben unverändert. */
   function nutrientNotes(plan, slot, soil, site) {
@@ -333,5 +600,6 @@
     return { previous: prev ? prev.title : null, items: out, disclaimer: P.NUTRIENT_DISCLAIMER };
   }
 
-  FFK.advisor = { SOIL_ORDER, PROFILES, CANDIDATES, SITE_FLAGS, cleanSite, effectiveSite, missingHints, siteEval, rotationEval, category, evaluate, scorerFor, recommend, nutrientNotes };
+  FFK.advisor = { SOIL_ORDER, PROFILES, CANDIDATES, SITE_FLAGS, cleanSite, effectiveSite, missingHints, siteEval, rotationEval, category, evaluate, scorerFor, recommend, nutrientNotes,
+    climateStats, cleanClimate, localHints };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

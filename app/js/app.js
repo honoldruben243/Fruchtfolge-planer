@@ -589,18 +589,33 @@ function siteBody(){const v=id=>$(id).value.trim();const b={soil_type:v('stType'
   for(const [k] of SITE_FLAGS)b[k]=$('st_'+k).checked;return b}
 function centroid(geom){const ring=(geom.type==='Polygon'?geom.coordinates[0]:geom.coordinates[0][0]).slice(0,-1);
   return [ring.reduce((a,c)=>a+c[1],0)/ring.length,ring.reduce((a,c)=>a+c[0],0)/ring.length]}
+/* Klimadaten von Open-Meteo: füllen Jahresmittel/Niederschlag/Höhe und liefern Kennwerte für Standorthinweise
+   (Sommerniederschlag, Spätfrost, Frühjahrsnässe …). Ohne Verbindung bleibt es bei den statischen Standortdaten. */
 async function fetchClimate(){
-  const f=FIELDS.find(x=>x.id===SEL);if(!f)return;const [lat,lon]=centroid(f.geometry);
-  const y=new Date().getFullYear()-1,y0=y-9;$('climMsg').textContent=`Lade Klimadaten ${y0}–${y} …`;
+  const f=FIELDS.find(x=>x.id===SEL);if(!f)return;const fid=SEL;
+  const msg=t=>{if(SEL===fid&&$('climMsg'))$('climMsg').textContent=t};
+  const offline=()=>msg('Klimadaten gerade nicht erreichbar – die Hinweise beruhen auf den Standortangaben. Werte ggf. vom DWD eintragen.');
+  if(typeof navigator!=='undefined'&&navigator.onLine===false){offline();return}
+  let j;
+  const y=new Date().getFullYear()-1,y0=y-9;msg(`Lade Klimadaten ${y0}–${y} …`);
+  const ctl=typeof AbortController!=='undefined'?new AbortController():null,timer=ctl&&setTimeout(()=>ctl.abort(),20000);
   try{
-    const q=new URLSearchParams({latitude:lat.toFixed(4),longitude:lon.toFixed(4),start_date:`${y0}-01-01`,end_date:`${y}-12-31`,daily:'temperature_2m_mean,precipitation_sum',timezone:'Europe/Berlin'});
-    const r=await fetch('https://archive-api.open-meteo.com/v1/archive?'+q);if(!r.ok)throw new Error('HTTP '+r.status);
-    const j=await r.json();const t=j.daily.temperature_2m_mean.filter(x=>x!=null),p=j.daily.precipitation_sum.filter(x=>x!=null);
-    if(!t.length||!p.length)throw new Error('keine Daten');
+    const [lat,lon]=centroid(f.geometry);
+    const q=new URLSearchParams({latitude:lat.toFixed(4),longitude:lon.toFixed(4),start_date:`${y0}-01-01`,end_date:`${y}-12-31`,daily:'temperature_2m_mean,temperature_2m_min,precipitation_sum',timezone:'Europe/Berlin'});
+    const r=await fetch('https://archive-api.open-meteo.com/v1/archive?'+q,ctl?{signal:ctl.signal}:{});if(!r.ok)throw new Error('HTTP '+r.status);
+    j=await r.json();
+  }catch(e){offline();return}finally{if(timer)clearTimeout(timer)}
+  try{
+    const d=(j&&j.daily)||{},t=(d.temperature_2m_mean||[]).filter(x=>x!=null),p=(d.precipitation_sum||[]).filter(x=>x!=null);
+    if(!t.length||!p.length){offline();return}
+    if(SEL!==fid||!$('stT'))return;
     $('stT').value=num(t.reduce((a,b)=>a+b,0)/t.length,1);$('stPr').value=Math.round(p.reduce((a,b)=>a+b,0)/(p.length/365.25));
     if(j.elevation!=null&&!$('stEl').value)$('stEl').value=Math.round(j.elevation);
-    $('climMsg').textContent=`Mittel ${y0}–${y} (Reanalyse, Näherung – bei Bedarf mit DWD-Werten vergleichen).`;runRecommend();
-  }catch(e){$('climMsg').innerHTML=`<span class="err">Abruf nicht möglich (${esc(e.message)}). Werte vom DWD oder Wetterdienst eintragen.</span>`}
+    const stats=FFK.advisor.climateStats(d);
+    if(stats)await post(`/api/fields/${fid}/climate`,{climate:stats});
+    msg(`Mittel ${y0}–${y} (Reanalyse, Näherung – bei Bedarf mit DWD-Werten vergleichen).${stats?' Klima-Hinweise (Trockenheit, Spätfrost, Frühjahr) sind unten bei den Kulturen ergänzt.':''}`);
+  }catch(e){offline()}
+  if(SEL!==fid||!$('recOut'))return;$('recOut').dataset.done='';runRecommend();
 }
 const CATCOL={'sehr empfehlenswert':'var(--acc)','empfehlenswert':'#5f8f3a','bedingt geeignet':'var(--warn)','nicht empfohlen':'var(--bad)'};
 function recItem(it,slot,open){
@@ -614,6 +629,7 @@ function recItem(it,slot,open){
     ${canTake?`<button type="button" class="pri" data-take="${esc(it.crop)}">Übernehmen</button>`:''}</summary>
     <div class="mut" style="margin-top:6px">Fruchtfolge <span class="mini" style="width:${it.rotation*0.6}px"></span> ${it.rotation} · Standort <span class="mini" style="width:${it.site*0.6}px"></span> ${it.site}</div>
     <h4>Warum diese Kultur</h4>${own.length?li(own,'pro'):'<div class="mut">Keine standortbezogenen Vorteile erkannt.</div>'}${gen.length?li(gen,'gen'):''}
+    ${(it.local||[]).length?`<h4>Standort- und Klimahinweise</h4>${li(it.local,'loc')}`:''}
     <h4>Nachteile an diesem Standort</h4>${it.cons_site.length?li(it.cons_site,'con'):'<div class="mut">Keine erkannt (nur so gut wie die Angaben).</div>'}
     <h4>Allgemeine Nachteile</h4>${li(it.cons_general,'gen')}
     ${(it.nutrient||[]).length?`<h4>Bodenversorgung (pH, P, K, Mg)</h4>${it.nutrient.map(h=>`<div class="${h.warn?'note':'info'}">${h.warn?'⚠ ':''}${esc(h.text)}</div>`).join('')}`:''}</details>`;
@@ -634,6 +650,7 @@ async function runRecommend(){
     out.dataset.done='1';
     out.innerHTML=`<div class="mut" style="margin:6px 0">${slot===0?'Kultur':slot+'. Folgejahr'} nach <b>${esc(r.previous||'unbekannter Vorfrucht')}</b>. Punkte: je zur Hälfte Fruchtfolge und Standort.</div>
       ${r.hints.map(h=>`<div class="note">${esc(h)}</div>`).join('')}
+      ${r.local&&r.local.hints.length?`<details class="loc" open><summary class="mut" style="margin:6px 0"><b>Standort- und Klimahinweise für diesen Schlag</b></summary>${r.local.hints.map(h=>`<div class="info">${esc(h)}</div>`).join('')}</details>`:''}
       ${r.catch_crop?`<div class="info cc"><b>Zwischenfrucht: ${esc(r.catch_crop.title)}</b><ul>${r.catch_crop.hints.map(h=>`<li>${esc(h)}</li>`).join('')}</ul></div>`:''}
       <div class="info">${latestSoil()?`Bodenversorgung aus der Probe vom ${fmt(latestSoil().date)}: ${nWarn?`bei ${nWarn} Kultur${nWarn>1?'en':''} passt der Bodenvorrat (pH, P, K, Mg) nicht zum Anspruch (⚠ Boden).`:'keine Engpässe für die bewerteten Kulturen erkannt.'}`:'Keine Bodenprobe hinterlegt – Hinweise zur Bodenversorgung je Kultur erscheinen, sobald unter <b>Boden</b> eine Probe eingetragen ist.'}
         <div class="mut" style="font-size:12px">${esc(nn.disclaimer)}</div></div>

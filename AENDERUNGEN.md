@@ -1,5 +1,27 @@
 # Änderungen
 
+## Standort- und Klimahinweise je Schlag
+
+- **Klimahinweise aus Open-Meteo:** „Klimawerte für diesen Schlag schätzen“ lädt jetzt zusätzlich die
+  Tagestiefsttemperatur und wertet die letzten zehn Jahre aus: Sommerniederschlag (Juni–August und
+  April–September), Spätfrost (letzter Frost je Jahr unter 0 °C bzw. −2 °C), nasses oder kühles Frühjahr
+  (März–April), nasser Herbst, Starkregentage (≥ 20 mm, Mai–August), Frühjahrstrockenheit und strenge Winter.
+  Die Kennwerte werden am Schlag gespeichert.
+- **Hinweise in der Empfehlung:** Über der Kulturliste steht ein Block „Standort- und Klimahinweise für diesen
+  Schlag“, bei jeder Kultur eine eigene Liste, zum Beispiel:
+  - Spätfrost bei frostempfindlichen Sommerungen (Mais, Soja, Bohnen, Kartoffeln, Rüben, Sonnenblumen, Sorghum),
+    abgeleitet vom frühesten Saattermin, mit dem Datum, ab dem es in 8 von 10 Jahren frostfrei blieb,
+  - Trockenheitsrisiko bei wasserbedürftigen Sommerungen und geringem Sommerniederschlag (ohne Beregnung),
+  - nasses/kühles Frühjahr: Befahrbarkeit und verspätete Aussaat, besonders auf schweren Böden.
+- **Schlagdaten:** Bodenart, Hanglage und Schlaggröße fließen ein, zum Beispiel ein Erosionshinweis bei Hanglage
+  und Reihenkultur (mit Starkregentagen und, ab 5 ha, Erosionsschutzstreifen oder Schlagteilung),
+  Befahrbarkeit auf Ton und tonigem Lehm bei Frühjahrssaat und später Ernte sowie Hinweise für sehr kleine
+  oder große Schläge.
+- **Ohne Internet kein Fehler:** Ist Open-Meteo nicht erreichbar, erscheint nur ein dezenter Hinweis. Die Empfehlung
+  zeigt dann die Hinweise aus den Standortangaben; defekte gespeicherte Klimadaten werden ignoriert.
+- Die Punktebewertung bleibt unverändert und stimmt weiterhin mit der Python-Referenz überein; die neuen
+  Hinweise ergänzen sie nur.
+
 ## Version 2.2 – Nutzungsrichtungen, Zwischenfrucht und Bodenversorgung
 
 **Acker: Kultur und Nutzung / Saatzeit getrennt wählen**
