@@ -147,6 +147,59 @@ test('GeoJSON-Import in UTM (EPSG:25832) wird nach WGS84 umgerechnet', () => {
   assert.strictEqual(F2.geo.pickName(props, null, 1), 'Großer Acker');
 });
 
+test('Import übernimmt Ort/Gemarkung in die Schlagliste', async () => {
+  const F2 = loadCore(true);
+  const sq = [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207], [9.5, 50.2]]];
+  const data = { type: 'FeatureCollection', features: [
+    { type: 'Feature', properties: { NAME: 'A', GEMARKUNG: '150123', GEMA_NAME: 'Altenweddingen', Gemeinde: 'Sülzetal' }, geometry: { type: 'Polygon', coordinates: sq } },
+    { type: 'Feature', properties: { NAME: 'B' }, geometry: { type: 'Polygon', coordinates: sq } }] };
+  const file = { name: 'flaechen.geojson', text: async () => JSON.stringify(data) };
+  const st = new F2.store.Store(null), api = F2.api.create(st, {});
+  assert.strictEqual((await api.request('POST', '/api/import', file)).status, 200);
+  const list = (await api.request('GET', '/api/fields')).body;
+  assert.strictEqual(list.find(f => f.name === 'A').place, 'Altenweddingen, Sülzetal');
+  assert.ok(!('place' in list.find(f => f.name === 'B')));
+});
+
+test('Ort/Gemarkung von Hand setzen, ändern und löschen', async () => {
+  const st = new FFK.store.Store(null), api = FFK.api.create(st, {});
+  const geom = { type: 'Polygon', coordinates: [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207]]] };
+  const { id } = (await api.request('POST', '/api/fields', { name: 'Hang', geometry: geom })).body;
+  const place = async () => (await api.request('GET', '/api/fields')).body[0].place;
+  assert.strictEqual(await place(), undefined);
+  await api.request('POST', '/api/fields/' + id, { name: 'Hang', place: '  Dodendorf ' });
+  assert.strictEqual(await place(), 'Dodendorf');
+  await api.request('POST', '/api/fields/' + id, { name: 'Hang am Wald' });
+  assert.strictEqual(await place(), 'Dodendorf', 'Umbenennen ohne place lässt den Ort stehen');
+  await api.request('POST', '/api/fields/' + id, { name: 'Hang am Wald', place: '' });
+  assert.ok(!('place' in st.data.fields[0]));
+});
+
+test('Zeitstempel lastModified: nur echte Änderungen zählen', async () => {
+  /* persist.js ohne Browser-Speicher laden: Schreibfehler werden still verworfen, geprüft wird nur der Zeitstempel. */
+  const ctx = { console: { error() {}, log() {} }, Math, Date, JSON, setTimeout,
+    indexedDB: { open() { const q = {}; setTimeout(() => q.onerror && q.onerror(), 0); return q; } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  for (const f of ['util.js', 'persist.js']) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf8'), ctx, { filename: f });
+  const P = ctx.FFK.persist;
+  assert.strictEqual(P.modified(null), null);
+  assert.strictEqual(P.modified({ saved_at: '2026-01-01T00:00:00.000Z' }), '2026-01-01T00:00:00.000Z', 'ältere Daten: saved_at');
+  const old = { fields: [], saved_at: '2026-01-01T00:00:00.000Z' };
+  P.save(old, false);
+  assert.strictEqual(old.lastModified, '2026-01-01T00:00:00.000Z', 'nur schreiben übernimmt saved_at');
+  assert.ok(old.saved_at > old.lastModified);
+  const d = { fields: [] };
+  P.save(d);
+  assert.ok(d.lastModified && d.lastModified === d.saved_at);
+  const first = d.lastModified;
+  await new Promise(r => setTimeout(r, 5));
+  P.save(d, false);
+  assert.strictEqual(d.lastModified, first, 'nur schreiben ändert lastModified nicht');
+  assert.ok(d.saved_at > first);
+  await P.flush();
+});
+
 test('Beispielbetrieb lässt sich zu jedem Datum aufbauen und einspielen', async () => {
   const F2 = loadCore(true), U2 = F2.util;
   /* Bodenproben dürfen nicht in der Zukunft liegen: geprüft werden Stichtage bis heute. */

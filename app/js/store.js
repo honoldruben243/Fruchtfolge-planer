@@ -143,7 +143,12 @@
     field(fid) { return this.data.fields.find(f => f.id === fid) || null; }
     newField(name, area, geometry) { return { id: newId(), name, area_ha: area, geometry, kind: 'acker', plan: null, soil: [] }; }
     addFields(fields) {
-      for (const f of fields) this.data.fields.push(this.newField(f.name, f.area_ha, f.geometry));
+      for (const f of fields) {
+        const nf = this.newField(f.name, f.area_ha, f.geometry);
+        const place = U.truthy(f.place) ? U.pyStr(f.place).trim().slice(0, 80) : '';
+        if (place) nf.place = place;
+        this.data.fields.push(nf);
+      }
       this.save();
       return fields.length;
     }
@@ -169,10 +174,15 @@
       this.save();
       return this.data.fields.length < before;
     }
-    renameField(fid, name, area) {
+    renameField(fid, name, area, place) {
       const f = this.field(fid);
       if (!f) return false;
       f.name = U.pyStr(name).slice(0, 80) || f.name;
+      /* Ort/Gemarkung: nur wenn mitgeschickt; leer löscht ihn. */
+      if (place !== undefined) {
+        const pl = place === null ? '' : U.pyStr(place).trim().slice(0, 80);
+        if (pl) f.place = pl; else delete f.place;
+      }
       if (area !== null && area !== undefined && area !== '') {
         const x = W.toFloat(area);
         if (x > 0 && x < 100000) f.area_ha = x;
@@ -307,10 +317,13 @@
         const plan = this.planOf(f);
         const kind = f.kind || 'acker';
         const [lon, lat] = GEO.centroid(f.geometry);
-        return { id: f.id, name: f.name, area_ha: f.area_ha, geometry: f.geometry, kind,
+        const o = { id: f.id, name: f.name, area_ha: f.area_ha, geometry: f.geometry, kind,
           target: plan ? (kind === 'acker' ? plan.target : 'GRUENLAND') : null,
           has_site: this.hasSite(f),
           km: farm ? U.round(GEO.km(farm.lon, farm.lat, lon, lat), 1) : null };
+        /* Nur wenn vorhanden: die Schlagliste bleibt so gleich zur Python-Referenz. */
+        if (U.truthy(f.place)) o.place = U.pyStr(f.place);
+        return o;
       });
     }
     detail(fid) {

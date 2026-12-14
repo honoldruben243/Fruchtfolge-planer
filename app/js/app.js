@@ -18,7 +18,12 @@ const post=(p,b)=>api(p,{method:'POST',body:b});
 function toast(msg,err){const t=document.createElement('div');t.className='toast'+(err?' err':'');t.textContent=msg;$('toasts').appendChild(t);setTimeout(()=>t.remove(),err?6000:3200)}
 function fail(e){toast(e.message||String(e),true)}
 let saveTimer;
-function saved(){$('saveState').textContent='✓ gespeichert';clearTimeout(saveTimer);saveTimer=setTimeout(()=>$('saveState').textContent='',2500)}
+const fmtStamp=(s,sec)=>s?new Date(s).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',...(sec?{second:'2-digit'}:{})})+' Uhr':'unbekannt';
+function renderLastSaved(){
+  const el=$('lastSaved');if(!el||!STORE)return;const m=FFK.persist.modified(STORE.data),st=FFK.persist.status();
+  el.innerHTML=m?`Zuletzt gespeichert: <b>${fmtStamp(m)}</b>${st.linked&&st.permission==='granted'?` · auch in „${esc(st.name)}“`:''}`:'Noch nichts gespeichert.';
+}
+function saved(){renderLastSaved();$('saveState').textContent='✓ gespeichert';clearTimeout(saveTimer);saveTimer=setTimeout(()=>$('saveState').textContent='',2500)}
 function sel(id,opts,cur,attrs=''){return `<select id="${id}" ${attrs}>${opts.map(([v,t])=>`<option value="${esc(v)}"${String(v)===String(cur??'')?' selected':''}>${esc(t)}</option>`).join('')}</select>`}
 function chk(id,label,on,help){return `<label class="c"><input type="checkbox" id="${id}"${on?' checked':''}> ${label}${help?` <span class="help" title="${esc(help)}">?</span>`:''}</label>`}
 const help=t=>`<span class="help" title="${esc(t)}">?</span>`;
@@ -49,7 +54,7 @@ function dialog({title,text='',fields=[],ok='OK',cancel='Abbrechen',danger=false
 const confirmDlg=(title,text,ok='Ja',danger=false)=>dialog({title,text,ok,danger}).then(v=>v!==null);
 
 /* ---------- Zustand ---------- */
-let CAT=null,SET=null,FIELDS=[],SEL=null,DETAIL=null,FARM=null,layers={};
+let CAT=null,SET=null,FIELDS=[],SHOWN=[],SEL=null,DETAIL=null,FARM=null,layers={};
 const CROP_COL={WHEAT:'#d4a017',BARLEY:'#e6c35c',RYE:'#a1885a',TRITICALE:'#c9a227',SPELT:'#9c7a12',OAT:'#e8d48f',SPRINGBARLEY:'#efd36a',SPRINGWHEAT:'#ddb33b',
   CANOLA:'#f2de00',SUNFLOWER:'#ffab00',SOYBEAN:'#8bc34a',PEA:'#43a047',FABA_BEAN:'#2e7d32',LENTIL:'#9e9d24',LUPIN:'#5c6bc0',MAIZE:'#ef6c00',SILAGEMAIZE:'#f4511e',
   SORGHUM:'#bf360c',POTATO:'#8d6e63',SUGARBEET:'#ab47bc',CARROT:'#ff7043',BEETROOT:'#ad1457',GREENBEAN:'#66bb6a',SPINACH:'#00897b',ONION:'#c0ca33',
@@ -88,6 +93,37 @@ for(const [name,layer] of Object.entries(BASES)){let ok=0,bad=0;
 L.control.scale({imperial:false}).addTo(map);
 const fieldLayer=L.featureGroup().addTo(map);
 const legend=L.control({position:'bottomleft'});legend.onAdd=()=>{const d=L.DomUtil.create('div','legend');d.id='legend';return d};legend.addTo(map);
+/* „Mein Standort“: einmalige Abfrage, keine laufende Verfolgung. */
+let locLayer=null;
+const locCtl=L.control({position:'topleft'});
+locCtl.onAdd=()=>{
+  const d=L.DomUtil.create('div','leaflet-bar');
+  d.innerHTML='<a href="#" role="button" class="locbtn" id="locBtn" title="Karte auf meinen Standort zentrieren">⌖ Mein Standort</a>';
+  L.DomEvent.disableClickPropagation(d);
+  L.DomEvent.on(d.firstChild,'click',e=>{L.DomEvent.preventDefault(e);locate()});
+  return d;
+};
+locCtl.addTo(map);
+function locate(){
+  const b=$('locBtn');if(b.classList.contains('busy'))return;
+  if(!navigator.geolocation){toast(window.isSecureContext===false?'Standort geht nur über eine sichere Verbindung (https).':'Dieser Browser kann den Standort nicht ermitteln.');return}
+  b.classList.add('busy');b.textContent='⌖ Suche …';
+  const done=()=>{b.classList.remove('busy');b.textContent='⌖ Mein Standort'};
+  navigator.geolocation.getCurrentPosition(pos=>{
+    done();const ll=[pos.coords.latitude,pos.coords.longitude],acc=pos.coords.accuracy||0;
+    if(locLayer)map.removeLayer(locLayer);
+    locLayer=L.layerGroup([
+      L.circle(ll,{radius:acc,color:'#1a73e8',weight:1,fillOpacity:.1,interactive:false}),
+      L.circleMarker(ll,{radius:7,color:'#fff',weight:2,fillColor:'#1a73e8',fillOpacity:1}).bindTooltip(`Mein Standort (± ${Math.round(acc)} m)`)
+    ]).addTo(map);
+    if(acc>0&&acc<5000)map.fitBounds(L.latLng(ll).toBounds(acc*2),{maxZoom:17});else map.setView(ll,Math.max(map.getZoom(),15));
+  },err=>{
+    done();
+    toast(err.code===1?'Standort nicht freigegeben. Du kannst ihn in den Browser-Einstellungen für diese Seite erlauben.'
+      :err.code===3?'Standort hat zu lange gedauert. Bitte noch einmal versuchen.'
+      :'Standort gerade nicht verfügbar (kein GPS- oder Netzsignal).');
+  },{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
+}
 let mode=null; // 'draw' | 'farm' | 'edit'
 function hint(html,buttons=[]){
   const h=$('mapHint');if(!html){h.hidden=true;h.innerHTML='';return}
@@ -185,11 +221,19 @@ async function refresh(fit){FIELDS=await api('/api/fields');drawList();drawField
 function drawList(){
   const total=FIELDS.reduce((s,f)=>s+f.area_ha,0);
   $('sum').textContent=FIELDS.length?`${FIELDS.length} Schläge · ${num(total,1)} ha`:'';
-  $('flFilter').hidden=FIELDS.length<6;
+  $('flBar').hidden=FIELDS.length<2;
   const q=$('flFilter').value.trim().toLowerCase();
-  const list=FIELDS.filter(f=>!q||f.name.toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
-  $('flist').innerHTML=FIELDS.length?list.map(f=>`<div class="it" data-id="${esc(f.id)}"><span class="dot" style="background:${colorFor(f.target)}"></span>
-    <span class="nm"><b>${esc(f.name)}</b><span class="mut">${num(f.area_ha,2)} ha · ${esc(f.target?cropTitle(f.target):(f.kind==='gruenland'?'Dauergrünland, ohne Plan':'noch kein Plan'))}${f.km!=null?' · '+num(f.km)+' km':''}</span></span><span class="mut">›</span></div>`).join('')
+  const kind=$('flKind').querySelector('.on').dataset.k;
+  const crops=[...new Set(FIELDS.map(f=>f.target||''))].sort((a,b)=>!a-!b||cropTitle(a).localeCompare(cropTitle(b),'de'));
+  const crop=crops.includes($('flCrop').value)?$('flCrop').value:'*';
+  $('flCrop').innerHTML='<option value="*">Alle Kulturen</option>'+crops.map(c=>`<option value="${esc(c)}">${c?esc(cropTitle(c)):'ohne Plan'}</option>`).join('');
+  $('flCrop').value=crop;
+  const hay=f=>(f.name+' '+(f.place||'')).toLowerCase();
+  const list=SHOWN=FIELDS.filter(f=>(!q||hay(f).includes(q))&&(!kind||f.kind===kind)&&(crop==='*'||(f.target||'')===crop))
+    .sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
+  $('csvBtn').hidden=!list.length;
+  $('flist').innerHTML=FIELDS.length?(list.length?'':'<div class="empty">Keine Schläge passen zum Filter.</div>')+list.map(f=>`<div class="it" data-id="${esc(f.id)}"><span class="dot" style="background:${colorFor(f.target)}"></span>
+    <span class="nm"><b>${esc(f.name)}</b><span class="mut">${f.place?esc(f.place)+' · ':''}${num(f.area_ha,2)} ha · ${esc(f.target?cropTitle(f.target):(f.kind==='gruenland'?'Dauergrünland, ohne Plan':'noch kein Plan'))}${f.km!=null?' · '+num(f.km)+' km':''}</span></span><span class="mut">›</span></div>`).join('')
     :'<div class="empty">Noch keine Schläge.<br>Mit <b>„+ Schlag einzeichnen“</b> legst du den ersten an.<br><br>Erst mal nur ausprobieren?<br><button class="pri" id="demoBtn" style="margin-top:6px">Beispielbetrieb laden</button><br><br><button class="link" id="migrateBtn">Bereits Daten vorhanden (frühere Version oder anderer PC)? Daten übernehmen …</button><br><br><small>Deine Daten bleiben in diesem Browser auf diesem Gerät – nichts wird ins Internet hochgeladen.</small></div>';
   if($('migrateBtn'))$('migrateBtn').onclick=migrate;
   if($('demoBtn'))$('demoBtn').onclick=loadDemo;
@@ -197,12 +241,44 @@ function drawList(){
   $('flist').querySelectorAll('[data-id]').forEach(e=>e.onclick=()=>select(e.dataset.id));
 }
 $('flFilter').oninput=drawList;
+$('flCrop').onchange=drawList;
+
+/* CSV-Export der angezeigten Schläge (Semikolon, Dezimalkomma, UTF-8 mit BOM: öffnet direkt in Excel/LibreOffice). */
+const csvCell=v=>{let s=v==null?'':String(v);if(/^[=+\-@\t\r]/.test(s))s="'"+s;return /[;"\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
+const deDate=iso=>iso?iso.split('-').reverse().join('.'):'';
+function nextTask(d){
+  for(const c of d.cycles){if(c.forecast)continue;const t=c.tasks.find(t=>!t.done&&!t.skipped&&t.kind!=='advisory');if(t)return t}
+  return null;
+}
+$('csvBtn').onclick=async()=>{
+  try{
+    const rows=[['Name','Ort/Gemarkung','Fläche (ha)','Nutzung','Vorfrucht','Kultur','Nächste Arbeit','von','bis']];
+    for(const f of SHOWN){
+      const d=await api('/api/fields/'+f.id),g=f.kind==='gruenland',t=nextTask(d),prev=!g&&d.plan&&d.plan.previous;
+      rows.push([f.name,f.place||'',f.area_ha.toFixed(2).replace('.',','),g?'Dauergrünland':'Acker',prev?cropTitle(prev):'',
+        f.target?cropTitle(f.target):'',t?t.label:'',t?deDate(t.start):'',t?deDate(t.finish):'']);
+    }
+    download(`schlaege-${today()}.csv`,'\uFEFF'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n')+'\r\n','text/csv;charset=utf-8');
+    toast(`${SHOWN.length} Schläge als CSV exportiert`);
+  }catch(e){fail(e)}
+};
+$('flKind').onclick=e=>{const b=e.target.closest('button');if(!b)return;$('flKind').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));drawList()};
+/* Schutz beim Laden einer Datei/Sicherung: Ist der Browser-Stand neuer, wird nachgefragt. */
+function isOlder(data){
+  const cur=FFK.persist.modified(STORE.data),inc=FFK.persist.modified(data);
+  return !!(STORE.data.fields.length&&cur&&(!inc||inc<cur));
+}
+const stampRows=(data,src)=>`<br><br>Browser: <b>${fmtStamp(FFK.persist.modified(STORE.data),1)}</b><br>${src}: <b>${fmtStamp(FFK.persist.modified(data),1)}</b>`;
+const olderText=(data,src)=>`Im Browser ist ein <b>neuerer Stand</b> als in der ${src}. Beim Laden gehen die neueren Änderungen verloren (der Browser-Stand wird vorher gesichert).`+stampRows(data,src);
+async function okToLoad(data,src){
+  return !isOlder(data)||confirmDlg(`Älteren Stand laden?`,olderText(data,src),'Trotzdem laden',true);
+}
 async function migrate(){
   const v=await dialog({title:'Daten übernehmen',text:`Wähle die Datei mit deinen bisherigen Daten:<br>• <b>frühere Version 1.x</b>: Benutzerordner → <b>FruchtfolgePlaner</b> → <b>daten.json</b><br>• <b>anderer PC</b>: eine heruntergeladene Sicherung (fruchtfolge-sicherung-….json) oder deine Datendatei`+
     (FFK.persist.fileSupported?'<br><br>Tipp: Unter <b>Betrieb → Datendatei auf dem PC → „Vorhandene Datendatei öffnen“</b> wird die Datei zusätzlich als Datendatei weiterverwendet.':''),
     fields:[{id:'file',label:'Datei',type:'file',accept:'.json',required:true}],ok:'Übernehmen'});
   if(!v)return;
-  try{const data=JSON.parse(await v.file.text());const r=await post('/api/restore',data);toast(`Übernommen: ${r.fields} Schläge`);await reloadAll()}
+  try{const data=JSON.parse(await v.file.text());if(!await okToLoad(data,'Datei'))return;const r=await post('/api/restore',data);toast(`Übernommen: ${r.fields} Schläge`);await reloadAll()}
   catch(e){fail(e instanceof SyntaxError?new Error('Die Datei ist keine gültige Sicherung.'):e)}
 }
 async function loadDemo(){
@@ -247,7 +323,8 @@ async function loadDetail(full){
   const f=FIELDS.find(x=>x.id===SEL)||{};
   $('fName').textContent=d.name;
   const crop=d.cycles[0]?d.cycles[0].title:'noch kein Plan';
-  $('fMeta').textContent=`${num(d.area_ha,2)} ha · ${g?'Dauergrünland':'Acker'} · ${crop}${f.km!=null?' · '+num(f.km)+' km zur Hofstelle':''}`;
+  $('fMeta').textContent=`${f.place?f.place+' · ':''}${num(d.area_ha,2)} ha · ${g?'Dauergrünland':'Acker'} · ${crop}${f.km!=null?' · '+num(f.km)+' km zur Hofstelle':''}`;
+  renderQuick(d,g);
   $('printHead').innerHTML=`<h2>${esc(d.name)}</h2><div>${esc($('fMeta').textContent)} · Stand ${new Date().toLocaleDateString('de-DE')}</div>`;
   const subs=g?[['plan','Jahresplan'],['soil','Boden']]:[['plan','Plan & Arbeiten'],['rec','Empfehlung'],['soil','Boden']];
   if(!subs.some(s=>s[0]===SUB))SUB='plan';
@@ -256,13 +333,22 @@ async function loadDetail(full){
   if(full){renderPlan();renderSoil();if(g)$('sub-rec').innerHTML='';else renderRec()}else{renderCycles();renderSoilList();if(!g)updateSlots()}
   showSub(SUB);
 }
+/* Kompakte Übersicht (nur auf schmalen Bildschirmen sichtbar, per CSS). */
+function renderQuick(d,g){
+  const t=nextTask(d),late=t&&t.finish<today(),prev=!g&&d.plan&&d.plan.previous;
+  const cell=(k,v)=>`<div class="q"><span>${k}</span><b>${v}</b></div>`;
+  $('fQuick').innerHTML=cell('Kultur',esc(d.cycles[0]?d.cycles[0].title:'noch kein Plan'))+cell('Vorfrucht',prev?esc(cropTitle(prev)):'–')+cell('Fläche',num(d.area_ha,2)+' ha')
+    +`<button type="button" class="q qn${late?' late':''}" id="qNext"${t?'':' disabled'}><span>Nächste Arbeit</span><b>${t?esc(t.label):'keine offen'}</b>${t?`<small>${late?'überfällig seit '+fmt(t.finish):fmt(t.start)+' bis '+fmt(t.finish)}</small>`:''}</button>`;
+  $('qNext').onclick=()=>{showSub('plan');const r=document.querySelector('#cycles tr.next,#cycles tr.late');if(r)r.scrollIntoView({behavior:'smooth',block:'center'})};
+}
 function showSub(k){
   SUB=k;document.querySelectorAll('#subTabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===k));
   document.querySelectorAll('[data-sub]').forEach(e=>e.hidden=e.id!=='sub-'+k);
   if(k==='rec'&&recSiteFilled()&&!$('recOut').dataset.done)runRecommend();
 }
-$('renBtn').onclick=async()=>{const v=await dialog({title:'Schlag umbenennen',fields:[{id:'n',label:'Name',value:DETAIL.name,required:true}],ok:'Speichern'});if(!v)return;
-  try{await post('/api/fields/'+SEL,{name:v.n});saved();await refresh(false);await loadDetail(false)}catch(e){fail(e)}};
+$('renBtn').onclick=async()=>{const f=FIELDS.find(x=>x.id===SEL)||{};
+  const v=await dialog({title:'Name und Ort',fields:[{id:'n',label:'Name',value:DETAIL.name,required:true},{id:'p',label:'Ort/Gemarkung (optional)',value:f.place||'',placeholder:'z. B. Altenweddingen'}],ok:'Speichern'});if(!v)return;
+  try{await post('/api/fields/'+SEL,{name:v.n,place:v.p});saved();await refresh(false);await loadDetail(false)}catch(e){fail(e)}};
 $('delBtn').onclick=async()=>{if(!await confirmDlg('Schlag löschen?',`„${esc(DETAIL.name)}“ mit Plan und Bodenproben wird gelöscht. Die automatische Sicherung von heute (Betrieb → Datensicherung) enthält ihn noch.`,'Löschen',true))return;
   try{await api('/api/fields/'+SEL,{method:'DELETE'});toast('Schlag gelöscht');$('backBtn').click();await refresh(false)}catch(e){fail(e)}};
 $('geomBtn').onclick=startEdit;
@@ -370,7 +456,7 @@ function renderCycles(){
       <div style="flex:1"><b>${esc(c.title)}</b> <span class="mut">${g?'Jahr':'Ernte'} ${c.year}${c.forecast?' · Vorschau':''}</span></div></div>
       ${c.reasons.slice(0,2).map(r=>`<div class="mut">${esc(r)}</div>`).join('')}
       ${c.warnings.length?`<details${ci===0?'':' '}><summary class="mut">⚠ ${c.warnings.length} Hinweis${c.warnings.length>1?'e':''}</summary>${c.warnings.map(w=>`<div class="note">${esc(w)}</div>`).join('')}</details>`:''}
-      ${ci===0&&nextId?'<div class="mut noprint" style="margin:6px 0 2px">Grün markiert: nächste offene Arbeit. Details beim Darüberfahren.</div>':''}<table><tr><th style="width:26px"></th><th>Arbeit</th><th>Zeitraum</th><th class="num">Std.</th></tr>`;
+      ${ci===0&&nextId?'<div class="mut noprint" style="margin:6px 0 2px">Grün markiert: nächste offene Arbeit. Details beim Darüberfahren.</div>':''}<table><thead><tr><th style="width:26px"></th><th>Arbeit</th><th>Zeitraum</th><th class="num">Std.</th></tr></thead>`;
     for(const t of c.tasks){
       const late=!c.forecast&&!t.done&&!t.skipped&&t.finish<t0&&t.kind!=='advisory';
       const cls=t.done?'done':t.skipped?'skip':t.id===nextId?'next':late?'late':'';
@@ -553,15 +639,15 @@ async function loadBackups(){
   try{const i=await api('/api/info');
     $('backupList').innerHTML=i.backups.length?`<table>${i.backups.map(b=>`<tr><td>${esc(b.name.replace('daten-','').replace('.json','').replace('-vor-wiederherstellung',' (vor Wiederherstellung)'))}</td><td class="mut">${esc(b.changed)}</td><td><button class="link" data-rb="${esc(b.name)}">wiederherstellen</button></td></tr>`).join('')}</table>`:'<div class="mut">Noch keine Sicherung (entsteht täglich beim ersten Öffnen, sobald Schläge angelegt sind).</div>';
     $('backupList').querySelectorAll('[data-rb]').forEach(b=>b.onclick=async()=>{
-      if(!await confirmDlg('Sicherung wiederherstellen?',`Alle aktuellen Daten werden durch die Sicherung „${esc(b.dataset.rb)}“ ersetzt. Der jetzige Stand wird vorher gesichert.`,'Wiederherstellen',true))return;
-      try{const r=await post('/api/restore-backup',{name:b.dataset.rb});toast(`Wiederhergestellt: ${r.fields} Schläge`);await reloadAll()}catch(e){fail(e)}});
+      try{const data=await FFK.persist.readBackup(b.dataset.rb),old=isOlder(data);
+        if(!await confirmDlg(old?'Älteren Stand wiederherstellen?':'Sicherung wiederherstellen?',old?olderText(data,'Sicherung'):`Alle aktuellen Daten werden durch die Sicherung „${esc(b.dataset.rb)}“ ersetzt. Der jetzige Stand wird vorher gesichert.`+stampRows(data,'Sicherung'),'Wiederherstellen',true))return;const r=await post('/api/restore-backup',{name:b.dataset.rb});toast(`Wiederhergestellt: ${r.fields} Schläge`);await reloadAll()}catch(e){fail(e)}});
   }catch(e){}
 }
 $('restoreBtn').onclick=async()=>{
   const v=await dialog({title:'Sicherung einspielen',text:'Eine zuvor heruntergeladene Sicherungsdatei (.json) auswählen. Alle aktuellen Daten werden ersetzt; der jetzige Stand wird vorher automatisch gesichert.',
     fields:[{id:'file',label:'Sicherungsdatei',type:'file',accept:'.json',required:true}],ok:'Einspielen',danger:true});
   if(!v)return;
-  try{const data=JSON.parse(await v.file.text());const r=await post('/api/restore',data);toast(`Eingespielt: ${r.fields} Schläge`);await reloadAll()}
+  try{const data=JSON.parse(await v.file.text());if(!await okToLoad(data,'Sicherung'))return;const r=await post('/api/restore',data);toast(`Eingespielt: ${r.fields} Schläge`);await reloadAll()}
   catch(e){fail(e instanceof SyntaxError?new Error('Die Datei ist keine gültige Sicherung.'):e)}
 };
 $('exportBtn').onclick=exportData;
@@ -576,7 +662,7 @@ function browserName(){
   return /Edg/.test(b)?'Microsoft Edge':/OPR|Opera/.test(b)?'Opera':/Firefox/.test(b)?'Firefox':/Chrome|Chromium/.test(b)?'Google Chrome':/Safari/.test(b)?'Safari':'diesem Browser'}
 function renderFileCard(){
   const P=FFK.persist,st=P.status(),box=$('fileBox');if(!box)return;
-  $('storeInfo').textContent=`Die Daten liegen im Speicher von ${browserName()} auf diesem Gerät. Öffne den Planer deshalb immer mit demselben Browser (bzw. über das Programmsymbol).`;
+  $('storeInfo').innerHTML=`<div id="lastSaved" style="color:var(--ink);margin-bottom:4px"></div>`+esc(`Die Daten liegen im Speicher von ${browserName()} auf diesem Gerät. Öffne den Planer deshalb immer mit demselben Browser (bzw. über das Programmsymbol).`);renderLastSaved();
   const last=localStorage.getItem('ffk_last_export');
   if(!st.supported){box.innerHTML=`<div class="note">Dieser Browser kann keine Datendatei auf dem PC beschreiben. Die Daten liegen nur im Browser-Speicher – bitte regelmäßig <b>„Sicherung herunterladen“</b> nutzen${last?` (zuletzt am ${fmt(last)})`:''}. Mit Microsoft Edge oder Google Chrome geht es automatisch.</div>`;return}
   if(!st.linked){box.innerHTML=`<div class="mut">Empfohlen: Die Daten zusätzlich in einer Datei auf dem PC speichern (z. B. in „Dokumente“ oder einem OneDrive-Ordner). Jede Änderung wird dann automatisch auch dorthin geschrieben – so gehen die Daten auch beim Löschen der Browserdaten nicht verloren.</div>
@@ -588,18 +674,20 @@ function renderFileCard(){
   const on=(id,fn)=>{if($(id))$(id).onclick=fn};
   on('fileNew',async()=>{try{await P.createFile(STORE.data);toast('Datendatei angelegt – Änderungen werden jetzt automatisch gespeichert.');renderFileCard();renderOnboard();updateFileBanner()}catch(e){if(e.name!=='AbortError')fail(e)}});
   on('fileOpen',async()=>{try{const data=await P.openFile();
-      if(data&&data.fields){if(await confirmDlg('Daten aus der Datei laden?',`Die Datei enthält ${data.fields.length} Schläge. Sollen diese die Daten im Browser ersetzen? Der jetzige Stand wird vorher gesichert.`,'Laden',true)){
+      if(data&&data.fields){const old=isOlder(data);
+        if(await dialog({title:old?'Älteren Stand aus der Datei laden?':'Daten aus der Datei laden?',ok:old?'Trotzdem Datei laden':'Datei laden',cancel:'Browser-Stand behalten',danger:true,
+          text:(old?olderText(data,'Datei'):`Die Datei enthält ${data.fields.length} Schläge. Sollen sie die Daten im Browser ersetzen? Der jetzige Stand wird vorher gesichert.`+stampRows(data,'Datei'))+'<br><br>„Browser-Stand behalten“ überschreibt die Datei mit den Browser-Daten.'})){
         await FFK.persist.backupBeforeRestore(STORE.data);STORE.replace(data);await reloadAll();toast('Daten aus der Datei geladen')}
-        else{STORE.save();toast('Datei verknüpft – sie wird mit den Browser-Daten überschrieben.')}}
-      else{STORE.save();toast('Datei verknüpft')}
+        else{FFK.persist.save(STORE.data,false);toast('Datei verknüpft – sie enthält jetzt den Browser-Stand.')}}
+      else{FFK.persist.save(STORE.data,false);toast('Datei verknüpft')}
       renderFileCard();renderOnboard();updateFileBanner()}catch(e){if(e.name!=='AbortError')fail(e)}});
   on('fileGrant',grantFile);
   on('fileUnlink',async()=>{if(!await confirmDlg('Verknüpfung lösen?','Die Datei bleibt auf dem PC erhalten, wird aber nicht mehr aktualisiert.','Lösen'))return;await P.unlink();renderFileCard();renderOnboard();updateFileBanner()});
 }
 async function grantFile(){
   try{const data=await FFK.persist.reconnect();
-    if(data&&data.fields&&(data.saved_at||'')>(STORE.data.saved_at||'')){STORE.replace(data);await reloadAll();toast('Neuerer Stand aus der Datendatei geladen')}
-    else if(FFK.persist.status().permission==='granted'){STORE.save()}
+    if(data&&data.fields&&(FFK.persist.modified(data)||'')>(FFK.persist.modified(STORE.data)||'')){await FFK.persist.backupBeforeRestore(STORE.data);STORE.replace(data);await reloadAll();toast('Neuerer Stand aus der Datendatei geladen')}
+    else if(FFK.persist.status().permission==='granted'){FFK.persist.save(STORE.data,false)}
     renderFileCard();updateFileBanner()}catch(e){fail(e)}
 }
 function updateFileBanner(){
@@ -647,7 +735,7 @@ FFK.persist.onExternalChange(async()=>{
   /* In einem anderen Fenster des Planers wurde gespeichert: Stand übernehmen. */
   const data=await FFK.persist.load();if(!data)return;STORE.data=data;
   if(mode||$('dlg').open){return}
-  const sel=SEL,sub=SUB;SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(false);
+  renderLastSaved();const sel=SEL,sub=SUB;SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(false);
   if(sel&&STORE.field(sel)){SEL=sel;SUB=sub;await loadDetail(true)}else if(sel){$('backBtn').click()}
 });
 window.addEventListener('beforeunload',e=>{if(FFK.persist.busy()){e.preventDefault();e.returnValue=''}});
@@ -657,7 +745,7 @@ window.addEventListener('beforeunload',e=>{if(FFK.persist.busy()){e.preventDefau
     let data=await FFK.persist.load();
     const fst=await FFK.persist.initFile();
     if(fst.linked&&fst.permission==='granted'){
-      try{const fd=await FFK.persist.readLinked();if(fd&&fd.fields&&(fd.saved_at||'')>((data&&data.saved_at)||'')){data=fd;setTimeout(()=>toast('Neuerer Stand aus der Datendatei geladen'),300)}}
+      try{const fd=await FFK.persist.readLinked();if(fd&&fd.fields&&(FFK.persist.modified(fd)||'')>(FFK.persist.modified(data)||'')){data=fd;setTimeout(()=>toast('Neuerer Stand aus der Datendatei geladen'),300)}}
       catch(e){setTimeout(()=>toast('Datendatei nicht lesbar: '+e.message,true),300)}
     }
     STORE=new FFK.store.Store(data,onSave);API=FFK.api.create(STORE,HOOKS);

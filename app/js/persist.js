@@ -53,10 +53,17 @@
     try { return JSON.parse(rec); } catch (e) { return null; }
   }
 
+  /* Zeitpunkt der letzten echten Änderung (ISO, UTC). Ältere Datensätze kennen nur saved_at. */
+  const modified = data => (data && (data.lastModified || data.saved_at)) || null;
+
   let queue = Promise.resolve(), pending = 0, latest = null;
-  /* Speichert den aktuellen Stand (Aufrufe werden zusammengefasst, Reihenfolge bleibt erhalten). */
-  function save(data) {
-    data.saved_at = stamp();
+  /* Speichert den aktuellen Stand (Aufrufe werden zusammengefasst, Reihenfolge bleibt erhalten).
+     touch === false: nur schreiben (z. B. Datendatei verknüpfen), lastModified bleibt unverändert. */
+  function save(data, touch) {
+    const now = stamp();
+    if (touch === false) { if (!data.lastModified && data.saved_at) data.lastModified = data.saved_at; }
+    else data.lastModified = now;
+    data.saved_at = now;
     latest = JSON.stringify(data);
     pending++;
     queue = queue.then(async () => {
@@ -184,7 +191,7 @@
   }
 
   FFK.persist = {
-    load, save, busy, flush, dailyBackup, backups, readBackup, backupBeforeRestore,
+    load, save, modified, busy, flush, dailyBackup, backups, readBackup, backupBeforeRestore,
     fileSupported, initFile, status, createFile, openFile, reconnect, readLinked, unlink, requestPersistence,
     onExternalChange: fn => { onExternal = fn; },
     onError: fn => { onFileError = fn; },
