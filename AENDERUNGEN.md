@@ -9,8 +9,11 @@
   Reicht die Zeit bis zur Saat nicht (unter 6 Wochen Wachstum), wird sie mit Hinweis nicht eingeplant.
 - Die Empfehlung zeigt zur gewählten Zwischenfrucht Hinweise zu Erosionsschutz (besonders bei Hanglage)
   und Stickstoffbindung bzw. -konservierung.
-- Bestehende Pläne ohne Angabe gelten als „Keine“ und bleiben unverändert. Die bisherige Option
-  „Zwischenfrucht allgemein einplanen“ (unter Bewirtschaftung) wirkt weiter wie bisher.
+- Bestehende Pläne ohne Angabe gelten als „Keine“ und bleiben unverändert.
+- Die bisherige Ankreuzoption „Zwischenfrucht einplanen“ (unter Bewirtschaftung) entfällt. Wo sie
+  angekreuzt war, wird beim Start bzw. beim Einspielen einer Sicherung einmalig „Abfrierend“ als
+  Zwischenfrucht vor der Hauptkultur übernommen. In den Folgejahren (Vorschau) wird keine allgemeine
+  Zwischenfrucht mehr eingeplant.
 
 ## Version 2.1 – online nutzbar und zum Ausprobieren
 

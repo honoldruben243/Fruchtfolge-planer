@@ -80,6 +80,21 @@
     return { fields: data.fields, farm: U.has(data, 'farm') ? data.farm : null, settings: U.truthy(data.settings) ? data.settings : {} };
   }
 
+  /* Alte Ankreuzoption „Zwischenfrucht einplanen“ (options.cover) in die Zwischenfrucht-Auswahl übernehmen:
+     als abfrierende Zwischenfrucht vor der Hauptkultur. Der Rechenkern versteht die alte Angabe weiterhin
+     (Abgleich mit der Python-Referenz), die Oberfläche bietet sie nicht mehr an. Gibt die Zahl der Schläge zurück. */
+  function migrateCover(data) {
+    let n = 0;
+    for (const f of (U.isObj(data) && Array.isArray(data.fields)) ? data.fields : []) {
+      const p = U.isObj(f) ? f.plan : null;
+      if ((f.kind || 'acker') !== 'acker' || !U.isObj(p) || !U.isObj(p.options) || !U.truthy(p.options.cover)) continue;
+      if (P.catchCropOf(p.catch_crop) === 'none') p.catch_crop = 'frost';
+      p.options.cover = false;
+      n++;
+    }
+    return n;
+  }
+
   class Store {
     constructor(data, onSave) {
       this.data = { fields: [], farm: null, settings: {} };
@@ -381,5 +396,5 @@
     };
   }
 
-  FFK.store = { Store, catalog, cleanSample, cleanSettings, checkData, SOIL_TYPES, FARM_FLAGS, N_LIMIT };
+  FFK.store = { Store, catalog, migrateCover, cleanSample, cleanSettings, checkData, SOIL_TYPES, FARM_FLAGS, N_LIMIT };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

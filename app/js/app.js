@@ -305,7 +305,7 @@ function arableForm(p){
   <div><label class="f">Arbeitsfenster ${help('Tage, die ein Arbeitsgang auf diesem Schlag dauern darf.')}</label>${sel('pWork',CAT.work_choices.map(n=>[n,n+' Tage']),o.work_days||5)}</div>
   <div><label class="f">Düngung</label>${sel('pFert',[['mineral','Mineraldünger'],['npk','N/P/K getrennt']],o.fertilizer||'mineral')}</div></div>
   <div class="grid2">${chk('pSoilT','Bodenprobe als ersten Schritt',o.soil_sample!==false)}${chk('pStones','Steine sammeln',o.stones)}
-  ${chk('pCover','Zwischenfrucht allgemein einplanen',o.cover,'Allgemeine Zwischenfrucht überall, wo Zeit ist – auch in den Folgejahren. Die unter „Anbau“ gewählte Zwischenfrucht hat für die aktuelle Kultur Vorrang.')}${chk('pOrg','Organische Düngung',o.organic)}</div></fieldset></details>
+  ${chk('pOrg','Organische Düngung',o.organic)}</div></fieldset></details>
   <details${(p.history||[]).length?'':''}><summary class="mut">Anbauhistorie (frühere Jahre – wichtig für Anbaupausen)</summary>
   <table id="histTbl" style="margin-top:6px"></table><button id="histAdd" type="button" style="margin-top:6px">+ Jahr</button>
   <div class="mut">Die Vorfrucht oben zählt automatisch zum Jahr des Planstarts.</div></details>`;
@@ -338,7 +338,7 @@ function planBody(){
       fertilizer:$('gFert').value,soil_sample:$('gSoilT').checked,organic:$('gOrg').checked,overseed:$('gOver').checked};
   }
   return {previous:$('pPrev').value||null,target:$('pTarget').value,start:$('pStart').value||today(),catch_crop:$('pCatch').value||'none',
-    options:{tillage:$('pTill').value,work_days:+$('pWork').value,fertilizer:$('pFert').value,stones:$('pStones').checked,cover:$('pCover').checked,organic:$('pOrg').checked,soil_sample:$('pSoilT').checked},
+    options:{tillage:$('pTill').value,work_days:+$('pWork').value,fertilizer:$('pFert').value,stones:$('pStones').checked,organic:$('pOrg').checked,soil_sample:$('pSoilT').checked},
     rotation:[0,1,2].map(i=>$('pRot'+i).value).filter(Boolean),history:HIST.filter(h=>h.crop&&h.year).map(h=>({crop:h.crop,year:+h.year}))};
 }
 let saving=Promise.resolve();
@@ -641,13 +641,13 @@ function onSave(data){
 }
 const HOOKS={
   info:async()=>({version:FFK.VERSION,backups:await FFK.persist.backups()}),
-  restore:async data=>{FFK.store.checkData(data);localStorage.removeItem('ffk_demo');await FFK.persist.backupBeforeRestore(STORE.data);return STORE.replace(data)},
+  restore:async data=>{FFK.store.checkData(data);FFK.store.migrateCover(data);localStorage.removeItem('ffk_demo');await FFK.persist.backupBeforeRestore(STORE.data);return STORE.replace(data)},
   restoreBackup:async name=>HOOKS.restore(await FFK.persist.readBackup(name)),
 };
 FFK.persist.onError(e=>toast('Speichern in die Datendatei fehlgeschlagen: '+(e.message||e)+' – die Daten sind im Browser gesichert.',true));
 FFK.persist.onExternalChange(async()=>{
   /* In einem anderen Fenster des Planers wurde gespeichert: Stand übernehmen. */
-  const data=await FFK.persist.load();if(!data)return;STORE.data=data;
+  const data=await FFK.persist.load();if(!data)return;FFK.store.migrateCover(data);STORE.data=data;
   if(mode||$('dlg').open){return}
   const sel=SEL,sub=SUB;SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(false);
   if(sel&&STORE.field(sel)){SEL=sel;SUB=sub;await loadDetail(true)}else if(sel){$('backBtn').click()}
@@ -663,6 +663,7 @@ window.addEventListener('beforeunload',e=>{if(FFK.persist.busy()){e.preventDefau
       catch(e){setTimeout(()=>toast('Datendatei nicht lesbar: '+e.message,true),300)}
     }
     STORE=new FFK.store.Store(data,onSave);API=FFK.api.create(STORE,HOOKS);
+    if(FFK.store.migrateCover(STORE.data))STORE.save();
     FFK.persist.dailyBackup(STORE.data).catch(()=>{});FFK.persist.requestPersistence();
     CAT=await api('/api/catalog');initSettings();SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(true);updateFileBanner();
     if(!FIELDS.length&&FARM)map.setView([FARM.lat,FARM.lon],14);

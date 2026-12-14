@@ -203,6 +203,28 @@ test('Zwischenfrucht: Arbeitsschritte je Art und abwärtskompatible Pläne', () 
   assert.ok(short.warnings.some(w => w.startsWith('Zwischenfrucht')));
 });
 
+test('Zwischenfrucht: alte Ankreuzoption wird in die Auswahl übernommen', () => {
+  const geom = { type: 'Polygon', coordinates: [[[9, 50], [9.001, 50], [9.001, 50.001], [9, 50]]] };
+  const plan = (o, cc) => ({ previous: 'WHEAT', target: 'MAIZE', start: '2026-08-01', options: o, ...(cc ? { catch_crop: cc } : {}) });
+  const data = { fields: [
+    { id: 'a', name: 'A', area_ha: 1, geometry: geom, plan: plan({ tillage: 'mulch', cover: true }) },
+    { id: 'b', name: 'B', area_ha: 1, geometry: geom, plan: plan({ cover: true }, 'hardy') },
+    { id: 'c', name: 'C', area_ha: 1, geometry: geom, plan: plan({ cover: false }) },
+    { id: 'd', name: 'D', area_ha: 1, geometry: geom, plan: null },
+    { id: 'e', name: 'E', area_ha: 1, geometry: geom, kind: 'gruenland', plan: { year: 2026 } },
+  ] };
+  assert.strictEqual(FFK.store.migrateCover(data), 2);
+  const [a, b, c] = data.fields.map(f => f.plan);
+  assert.strictEqual(a.catch_crop, 'frost');
+  assert.strictEqual(a.options.cover, false);
+  assert.strictEqual(a.options.tillage, 'mulch');
+  assert.strictEqual(b.catch_crop, 'hardy', 'vorhandene Auswahl bleibt');
+  assert.strictEqual(c.catch_crop, undefined);
+  assert.strictEqual(FFK.store.migrateCover(data), 0, 'nur einmal');
+  const tasks = new FFK.store.Store(data).detail('a').cycles[0].tasks.map(t => t.id);
+  assert.ok(tasks.includes('ccSow') && !tasks.includes('coverSow'));
+});
+
 test('Zwischenfrucht: Hinweise in der Empfehlung (Erosion, Stickstoff)', async () => {
   const st = new FFK.store.Store(null), api = FFK.api.create(st);
   const geom = { type: 'Polygon', coordinates: [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207]]] };
