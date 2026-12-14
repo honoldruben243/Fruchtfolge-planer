@@ -18,7 +18,12 @@ const post=(p,b)=>api(p,{method:'POST',body:b});
 function toast(msg,err){const t=document.createElement('div');t.className='toast'+(err?' err':'');t.textContent=msg;$('toasts').appendChild(t);setTimeout(()=>t.remove(),err?6000:3200)}
 function fail(e){toast(e.message||String(e),true)}
 let saveTimer;
-function saved(){$('saveState').textContent='✓ gespeichert';clearTimeout(saveTimer);saveTimer=setTimeout(()=>$('saveState').textContent='',2500)}
+const fmtStamp=(s,sec)=>s?new Date(s).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',...(sec?{second:'2-digit'}:{})})+' Uhr':'unbekannt';
+function renderLastSaved(){
+  const el=$('lastSaved');if(!el||!STORE)return;const m=FFK.persist.modified(STORE.data),st=FFK.persist.status();
+  el.innerHTML=m?`Zuletzt gespeichert: <b>${fmtStamp(m)}</b>${st.linked&&st.permission==='granted'?` · auch in „${esc(st.name)}“`:''}`:'Noch nichts gespeichert.';
+}
+function saved(){renderLastSaved();$('saveState').textContent='✓ gespeichert';clearTimeout(saveTimer);saveTimer=setTimeout(()=>$('saveState').textContent='',2500)}
 function sel(id,opts,cur,attrs=''){return `<select id="${id}" ${attrs}>${opts.map(([v,t])=>`<option value="${esc(v)}"${String(v)===String(cur??'')?' selected':''}>${esc(t)}</option>`).join('')}</select>`}
 function chk(id,label,on,help){return `<label class="c"><input type="checkbox" id="${id}"${on?' checked':''}> ${label}${help?` <span class="help" title="${esc(help)}">?</span>`:''}</label>`}
 const help=t=>`<span class="help" title="${esc(t)}">?</span>`;
@@ -49,11 +54,12 @@ function dialog({title,text='',fields=[],ok='OK',cancel='Abbrechen',danger=false
 const confirmDlg=(title,text,ok='Ja',danger=false)=>dialog({title,text,ok,danger}).then(v=>v!==null);
 
 /* ---------- Zustand ---------- */
-let CAT=null,SET=null,FIELDS=[],SEL=null,DETAIL=null,FARM=null,layers={};
+let CAT=null,SET=null,FIELDS=[],SHOWN=[],SEL=null,DETAIL=null,FARM=null,layers={};
 const CROP_COL={WHEAT:'#d4a017',BARLEY:'#e6c35c',RYE:'#a1885a',TRITICALE:'#c9a227',SPELT:'#9c7a12',OAT:'#e8d48f',SPRINGBARLEY:'#efd36a',SPRINGWHEAT:'#ddb33b',
   CANOLA:'#f2de00',SUNFLOWER:'#ffab00',SOYBEAN:'#8bc34a',PEA:'#43a047',FABA_BEAN:'#2e7d32',LENTIL:'#9e9d24',LUPIN:'#5c6bc0',MAIZE:'#ef6c00',SILAGEMAIZE:'#f4511e',
   SORGHUM:'#bf360c',POTATO:'#8d6e63',SUGARBEET:'#ab47bc',CARROT:'#ff7043',BEETROOT:'#ad1457',GREENBEAN:'#66bb6a',SPINACH:'#00897b',ONION:'#c0ca33',
-  GRASS:'#7cb342',ALFALFA:'#26a69a',CLOVER:'#d81b60',OILSEEDRADISH:'#fff176',MUSTARD:'#fdd835',GRUENLAND:'#4e9a4e'};
+  GRASS:'#7cb342',ALFALFA:'#26a69a',CLOVER:'#d81b60',OILSEEDRADISH:'#fff176',MUSTARD:'#fdd835',GRUENLAND:'#4e9a4e',
+  MALTBARLEY:'#f3dc8a',GREENRYE:'#8fae5a',TRITICALE_GPS:'#b5a03a',WINTERPEA:'#1b5e20',ALFALFA_GREEN:'#4db6ac',CLOVER_GREEN:'#f06292'};
 const colorFor=t=>t?(CROP_COL[t]||'#607d8b'):'#9a9a90';
 const cropTitle=n=>n==='GRUENLAND'?'Dauergrünland':((CAT.crops.find(c=>c.name===n)||{}).title||n);
 
@@ -88,6 +94,37 @@ for(const [name,layer] of Object.entries(BASES)){let ok=0,bad=0;
 L.control.scale({imperial:false}).addTo(map);
 const fieldLayer=L.featureGroup().addTo(map);
 const legend=L.control({position:'bottomleft'});legend.onAdd=()=>{const d=L.DomUtil.create('div','legend');d.id='legend';return d};legend.addTo(map);
+/* „Mein Standort“: einmalige Abfrage, keine laufende Verfolgung. */
+let locLayer=null;
+const locCtl=L.control({position:'topleft'});
+locCtl.onAdd=()=>{
+  const d=L.DomUtil.create('div','leaflet-bar');
+  d.innerHTML='<a href="#" role="button" class="locbtn" id="locBtn" title="Karte auf meinen Standort zentrieren">⌖ Mein Standort</a>';
+  L.DomEvent.disableClickPropagation(d);
+  L.DomEvent.on(d.firstChild,'click',e=>{L.DomEvent.preventDefault(e);locate()});
+  return d;
+};
+locCtl.addTo(map);
+function locate(){
+  const b=$('locBtn');if(b.classList.contains('busy'))return;
+  if(!navigator.geolocation){toast(window.isSecureContext===false?'Standort geht nur über eine sichere Verbindung (https).':'Dieser Browser kann den Standort nicht ermitteln.');return}
+  b.classList.add('busy');b.textContent='⌖ Suche …';
+  const done=()=>{b.classList.remove('busy');b.textContent='⌖ Mein Standort'};
+  navigator.geolocation.getCurrentPosition(pos=>{
+    done();const ll=[pos.coords.latitude,pos.coords.longitude],acc=pos.coords.accuracy||0;
+    if(locLayer)map.removeLayer(locLayer);
+    locLayer=L.layerGroup([
+      L.circle(ll,{radius:acc,color:'#1a73e8',weight:1,fillOpacity:.1,interactive:false}),
+      L.circleMarker(ll,{radius:7,color:'#fff',weight:2,fillColor:'#1a73e8',fillOpacity:1}).bindTooltip(`Mein Standort (± ${Math.round(acc)} m)`)
+    ]).addTo(map);
+    if(acc>0&&acc<5000)map.fitBounds(L.latLng(ll).toBounds(acc*2),{maxZoom:17});else map.setView(ll,Math.max(map.getZoom(),15));
+  },err=>{
+    done();
+    toast(err.code===1?'Standort nicht freigegeben. Du kannst ihn in den Browser-Einstellungen für diese Seite erlauben.'
+      :err.code===3?'Standort hat zu lange gedauert. Bitte noch einmal versuchen.'
+      :'Standort gerade nicht verfügbar (kein GPS- oder Netzsignal).');
+  },{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
+}
 let mode=null; // 'draw' | 'farm' | 'edit'
 function hint(html,buttons=[]){
   const h=$('mapHint');if(!html){h.hidden=true;h.innerHTML='';return}
@@ -185,11 +222,19 @@ async function refresh(fit){FIELDS=await api('/api/fields');drawList();drawField
 function drawList(){
   const total=FIELDS.reduce((s,f)=>s+f.area_ha,0);
   $('sum').textContent=FIELDS.length?`${FIELDS.length} Schläge · ${num(total,1)} ha`:'';
-  $('flFilter').hidden=FIELDS.length<6;
+  $('flBar').hidden=FIELDS.length<2;
   const q=$('flFilter').value.trim().toLowerCase();
-  const list=FIELDS.filter(f=>!q||f.name.toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
-  $('flist').innerHTML=FIELDS.length?list.map(f=>`<div class="it" data-id="${esc(f.id)}"><span class="dot" style="background:${colorFor(f.target)}"></span>
-    <span class="nm"><b>${esc(f.name)}</b><span class="mut">${num(f.area_ha,2)} ha · ${esc(f.target?cropTitle(f.target):(f.kind==='gruenland'?'Dauergrünland, ohne Plan':'noch kein Plan'))}${f.km!=null?' · '+num(f.km)+' km':''}</span></span><span class="mut">›</span></div>`).join('')
+  const kind=$('flKind').querySelector('.on').dataset.k;
+  const crops=[...new Set(FIELDS.map(f=>f.target||''))].sort((a,b)=>!a-!b||cropTitle(a).localeCompare(cropTitle(b),'de'));
+  const crop=crops.includes($('flCrop').value)?$('flCrop').value:'*';
+  $('flCrop').innerHTML='<option value="*">Alle Kulturen</option>'+crops.map(c=>`<option value="${esc(c)}">${c?esc(cropTitle(c)):'ohne Plan'}</option>`).join('');
+  $('flCrop').value=crop;
+  const hay=f=>(f.name+' '+(f.place||'')).toLowerCase();
+  const list=SHOWN=FIELDS.filter(f=>(!q||hay(f).includes(q))&&(!kind||f.kind===kind)&&(crop==='*'||(f.target||'')===crop))
+    .sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
+  $('csvBtn').hidden=!list.length;
+  $('flist').innerHTML=FIELDS.length?(list.length?'':'<div class="empty">Keine Schläge passen zum Filter.</div>')+list.map(f=>`<div class="it" data-id="${esc(f.id)}"><span class="dot" style="background:${colorFor(f.target)}"></span>
+    <span class="nm"><b>${esc(f.name)}</b><span class="mut">${f.place?esc(f.place)+' · ':''}${num(f.area_ha,2)} ha · ${esc(f.target?cropTitle(f.target):(f.kind==='gruenland'?'Dauergrünland, ohne Plan':'noch kein Plan'))}${f.km!=null?' · '+num(f.km)+' km':''}</span></span><span class="mut">›</span></div>`).join('')
     :'<div class="empty">Noch keine Schläge.<br>Mit <b>„+ Schlag einzeichnen“</b> legst du den ersten an.<br><br>Erst mal nur ausprobieren?<br><button class="pri" id="demoBtn" style="margin-top:6px">Beispielbetrieb laden</button><br><br><button class="link" id="migrateBtn">Bereits Daten vorhanden (frühere Version oder anderer PC)? Daten übernehmen …</button><br><br><small>Deine Daten bleiben in diesem Browser auf diesem Gerät – nichts wird ins Internet hochgeladen.</small></div>';
   if($('migrateBtn'))$('migrateBtn').onclick=migrate;
   if($('demoBtn'))$('demoBtn').onclick=loadDemo;
@@ -197,12 +242,44 @@ function drawList(){
   $('flist').querySelectorAll('[data-id]').forEach(e=>e.onclick=()=>select(e.dataset.id));
 }
 $('flFilter').oninput=drawList;
+$('flCrop').onchange=drawList;
+
+/* CSV-Export der angezeigten Schläge (Semikolon, Dezimalkomma, UTF-8 mit BOM: öffnet direkt in Excel/LibreOffice). */
+const csvCell=v=>{let s=v==null?'':String(v);if(/^[=+\-@\t\r]/.test(s))s="'"+s;return /[;"\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
+const deDate=iso=>iso?iso.split('-').reverse().join('.'):'';
+function nextTask(d){
+  for(const c of d.cycles){if(c.forecast)continue;const t=c.tasks.find(t=>!t.done&&!t.skipped&&t.kind!=='advisory');if(t)return t}
+  return null;
+}
+$('csvBtn').onclick=async()=>{
+  try{
+    const rows=[['Name','Ort/Gemarkung','Fläche (ha)','Nutzung','Vorfrucht','Kultur','Nächste Arbeit','von','bis']];
+    for(const f of SHOWN){
+      const d=await api('/api/fields/'+f.id),g=f.kind==='gruenland',t=nextTask(d),prev=!g&&d.plan&&d.plan.previous;
+      rows.push([f.name,f.place||'',f.area_ha.toFixed(2).replace('.',','),g?'Dauergrünland':'Acker',prev?cropTitle(prev):'',
+        f.target?cropTitle(f.target):'',t?t.label:'',t?deDate(t.start):'',t?deDate(t.finish):'']);
+    }
+    download(`schlaege-${today()}.csv`,'\uFEFF'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n')+'\r\n','text/csv;charset=utf-8');
+    toast(`${SHOWN.length} Schläge als CSV exportiert`);
+  }catch(e){fail(e)}
+};
+$('flKind').onclick=e=>{const b=e.target.closest('button');if(!b)return;$('flKind').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));drawList()};
+/* Schutz beim Laden einer Datei/Sicherung: Ist der Browser-Stand neuer, wird nachgefragt. */
+function isOlder(data){
+  const cur=FFK.persist.modified(STORE.data),inc=FFK.persist.modified(data);
+  return !!(STORE.data.fields.length&&cur&&(!inc||inc<cur));
+}
+const stampRows=(data,src)=>`<br><br>Browser: <b>${fmtStamp(FFK.persist.modified(STORE.data),1)}</b><br>${src}: <b>${fmtStamp(FFK.persist.modified(data),1)}</b>`;
+const olderText=(data,src)=>`Im Browser ist ein <b>neuerer Stand</b> als in der ${src}. Beim Laden gehen die neueren Änderungen verloren (der Browser-Stand wird vorher gesichert).`+stampRows(data,src);
+async function okToLoad(data,src){
+  return !isOlder(data)||confirmDlg(`Älteren Stand laden?`,olderText(data,src),'Trotzdem laden',true);
+}
 async function migrate(){
   const v=await dialog({title:'Daten übernehmen',text:`Wähle die Datei mit deinen bisherigen Daten:<br>• <b>frühere Version 1.x</b>: Benutzerordner → <b>FruchtfolgePlaner</b> → <b>daten.json</b><br>• <b>anderer PC</b>: eine heruntergeladene Sicherung (fruchtfolge-sicherung-….json) oder deine Datendatei`+
     (FFK.persist.fileSupported?'<br><br>Tipp: Unter <b>Betrieb → Datendatei auf dem PC → „Vorhandene Datendatei öffnen“</b> wird die Datei zusätzlich als Datendatei weiterverwendet.':''),
     fields:[{id:'file',label:'Datei',type:'file',accept:'.json',required:true}],ok:'Übernehmen'});
   if(!v)return;
-  try{const data=JSON.parse(await v.file.text());const r=await post('/api/restore',data);toast(`Übernommen: ${r.fields} Schläge`);await reloadAll()}
+  try{const data=JSON.parse(await v.file.text());if(!await okToLoad(data,'Datei'))return;const r=await post('/api/restore',data);toast(`Übernommen: ${r.fields} Schläge`);await reloadAll()}
   catch(e){fail(e instanceof SyntaxError?new Error('Die Datei ist keine gültige Sicherung.'):e)}
 }
 async function loadDemo(){
@@ -247,22 +324,32 @@ async function loadDetail(full){
   const f=FIELDS.find(x=>x.id===SEL)||{};
   $('fName').textContent=d.name;
   const crop=d.cycles[0]?d.cycles[0].title:'noch kein Plan';
-  $('fMeta').textContent=`${num(d.area_ha,2)} ha · ${g?'Dauergrünland':'Acker'} · ${crop}${f.km!=null?' · '+num(f.km)+' km zur Hofstelle':''}`;
+  $('fMeta').textContent=`${f.place?f.place+' · ':''}${num(d.area_ha,2)} ha · ${g?'Dauergrünland':'Acker'} · ${crop}${f.km!=null?' · '+num(f.km)+' km zur Hofstelle':''}`;
+  renderQuick(d,g);
   $('printHead').innerHTML=`<h2>${esc(d.name)}</h2><div>${esc($('fMeta').textContent)} · Stand ${new Date().toLocaleDateString('de-DE')}</div>`;
   const subs=g?[['plan','Jahresplan'],['soil','Boden']]:[['plan','Plan & Arbeiten'],['rec','Empfehlung'],['soil','Boden']];
   if(!subs.some(s=>s[0]===SUB))SUB='plan';
   $('subTabs').innerHTML=subs.map(([k,t])=>`<button data-s="${k}" class="${k===SUB?'on':''}">${t}</button>`).join('');
   $('subTabs').querySelectorAll('button').forEach(b=>b.onclick=()=>showSub(b.dataset.s));
-  if(full){renderPlan();renderSoil();if(g)$('sub-rec').innerHTML='';else renderRec()}else{renderCycles();renderSoilList();if(!g)updateSlots()}
+  if(full){renderPlan();renderSoil();if(g)$('sub-rec').innerHTML='';else renderRec()}else{renderCycles();renderSoilList();renderNutr();if(!g)updateSlots()}
   showSub(SUB);
+}
+/* Kompakte Übersicht (nur auf schmalen Bildschirmen sichtbar, per CSS). */
+function renderQuick(d,g){
+  const t=nextTask(d),late=t&&t.finish<today(),prev=!g&&d.plan&&d.plan.previous;
+  const cell=(k,v)=>`<div class="q"><span>${k}</span><b>${v}</b></div>`;
+  $('fQuick').innerHTML=cell('Kultur',esc(d.cycles[0]?d.cycles[0].title:'noch kein Plan'))+cell('Vorfrucht',prev?esc(cropTitle(prev)):'–')+cell('Fläche',num(d.area_ha,2)+' ha')
+    +`<button type="button" class="q qn${late?' late':''}" id="qNext"${t?'':' disabled'}><span>Nächste Arbeit</span><b>${t?esc(t.label):'keine offen'}</b>${t?`<small>${late?'überfällig seit '+fmt(t.finish):fmt(t.start)+' bis '+fmt(t.finish)}</small>`:''}</button>`;
+  $('qNext').onclick=()=>{showSub('plan');const r=document.querySelector('#cycles tr.next,#cycles tr.late');if(r)r.scrollIntoView({behavior:'smooth',block:'center'})};
 }
 function showSub(k){
   SUB=k;document.querySelectorAll('#subTabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===k));
   document.querySelectorAll('[data-sub]').forEach(e=>e.hidden=e.id!=='sub-'+k);
   if(k==='rec'&&recSiteFilled()&&!$('recOut').dataset.done)runRecommend();
 }
-$('renBtn').onclick=async()=>{const v=await dialog({title:'Schlag umbenennen',fields:[{id:'n',label:'Name',value:DETAIL.name,required:true}],ok:'Speichern'});if(!v)return;
-  try{await post('/api/fields/'+SEL,{name:v.n});saved();await refresh(false);await loadDetail(false)}catch(e){fail(e)}};
+$('renBtn').onclick=async()=>{const f=FIELDS.find(x=>x.id===SEL)||{};
+  const v=await dialog({title:'Name und Ort',fields:[{id:'n',label:'Name',value:DETAIL.name,required:true},{id:'p',label:'Ort/Gemarkung (optional)',value:f.place||'',placeholder:'z. B. Altenweddingen'}],ok:'Speichern'});if(!v)return;
+  try{await post('/api/fields/'+SEL,{name:v.n,place:v.p});saved();await refresh(false);await loadDetail(false)}catch(e){fail(e)}};
 $('delBtn').onclick=async()=>{if(!await confirmDlg('Schlag löschen?',`„${esc(DETAIL.name)}“ mit Plan und Bodenproben wird gelöscht. Die automatische Sicherung von heute (Betrieb → Datensicherung) enthält ihn noch.`,'Löschen',true))return;
   try{await api('/api/fields/'+SEL,{method:'DELETE'});toast('Schlag gelöscht');$('backBtn').click();await refresh(false)}catch(e){fail(e)}};
 $('geomBtn').onclick=startEdit;
@@ -270,7 +357,44 @@ $('printBtn').onclick=()=>{showSub('plan');setTimeout(()=>window.print(),50)};
 window.addEventListener('beforeprint',()=>{if(SEL)showSub('plan')});
 
 /* --- Plan --- */
-function cropOptions(none){return (none?[['','– keine / unbekannt –']]:[]).concat(CAT.crops.map(c=>[c.name,`${c.title} (${c.group})`]))}
+/* Kulturliste: Varianten (Nutzungsrichtung/Saatzeit) stehen direkt hinter der zugehörigen Kultur. */
+const isVariant=n=>!!(FFK.crops.CROPS[n]&&FFK.crops.CROPS[n].variant);
+function orderedCrops(){
+  const by=new Map(CAT.crops.map(c=>[c.name,c])),out=[],seen=new Set();
+  const push=c=>{if(c&&!seen.has(c.name)){seen.add(c.name);out.push(c)}};
+  for(const c of CAT.crops){
+    if(isVariant(c.name))continue;
+    push(c);
+    const ch=FFK.crops.choiceOf(c.name);if(!ch)continue;
+    const opts=ch.options.map(o=>o[0]);
+    for(let i=opts.indexOf(c.name)+1;i<opts.length&&isVariant(opts[i]);i++)push(by.get(opts[i]));
+  }
+  CAT.crops.forEach(push);
+  return out;
+}
+function cropOptions(none){return (none?[['','– keine / unbekannt –']]:[]).concat(orderedCrops().map(c=>[c.name,`${c.title} (${c.group})`]))}
+/* Hauptkultur: erst die Kultur, dann (falls vorhanden) Nutzungsrichtung bzw. Saatzeit. */
+function targetOptions(){
+  const out=[],seen=new Set();
+  for(const c of orderedCrops()){
+    const ch=FFK.crops.choiceOf(c.name);
+    if(!ch){out.push([c.name,`${c.title} (${c.group})`]);continue}
+    if(seen.has(ch.id))continue;seen.add(ch.id);
+    out.push([ch.options[0][0],`${ch.title} …`]);
+  }
+  return out;
+}
+const targetBase=n=>{const ch=n&&FFK.crops.choiceOf(n);return ch?ch.options[0][0]:(n||'')};
+function syncUse(cur){
+  const box=$('pUseBox'),u=$('pUse');if(!box||!u)return;
+  const ch=FFK.crops.choiceOf($('pTarget').value);
+  box.hidden=!ch;
+  if(!ch){u.innerHTML='';return}
+  const want=ch.options.some(o=>o[0]===cur)?cur:ch.options[0][0];
+  u.innerHTML=ch.options.map(([v,t])=>`<option value="${esc(v)}"${v===want?' selected':''}>${esc(t)}</option>`).join('');
+}
+function setTarget(n){if(!$('pTarget'))return;$('pTarget').value=targetBase(n);syncUse(n)}
+const targetValue=()=>{const u=$('pUse');return u&&!$('pUseBox').hidden&&u.value?u.value:$('pTarget').value};
 let HIST=[];
 function renderPlan(){
   const d=DETAIL,g=d.kind==='gruenland';
@@ -285,16 +409,43 @@ function renderPlan(){
   $('pRed').onchange=async()=>{try{await post(`/api/fields/${SEL}/flags`,{red:$('pRed').checked});saved();await loadDetail(false)}catch(e){fail(e)}};
   $('planForm').onsubmit=e=>e.preventDefault();
   $('planForm').addEventListener('change',savePlan);
-  if(!g){HIST=(p.history||[]).map(x=>({...x}));renderHist();$('histAdd').onclick=addHist;$('sugBtn').onclick=suggestRot}
-  renderCycles();
+  $('planForm').addEventListener('change',renderNutr);
+  if(!g){HIST=(p.history||[]).map(x=>({...x}));renderHist();$('histAdd').onclick=addHist;$('sugBtn').onclick=suggestRot;
+    $('pTarget').addEventListener('change',()=>syncUse(''))}
+  else $('gLevel').addEventListener('change',applyGrassLevel);
+  renderCycles();renderNutr();
+}
+/* Bodenversorgung × Kultur × Vorfrucht: Praxis-Hinweise direkt bei der Kulturwahl (nur Orientierung). */
+const latestSoil=()=>{const s=(DETAIL&&DETAIL.soil)||[];return s.length?s[s.length-1]:null};
+const soilTypeOf=soil=>(soil&&soil.soil_type)||((DETAIL&&DETAIL.site)||{}).soil_type||'';
+function nutrBox(hints,summary,title){
+  if(!summary&&!hints.length)return '';
+  return `<div class="nutr" style="margin-top:8px">${summary?`<div class="mut"><b>${esc(title)}</b> – Anspruch/Entzug: ${esc(summary)}</div>`:''}
+    ${hints.map(h=>`<div class="${h.warn?'note':'info'}">${h.warn?'⚠ ':''}${esc(h.text)}</div>`).join('')}
+    <div class="mut" style="font-size:12px">${esc(FFK.planner.NUTRIENT_DISCLAIMER)}</div></div>`;
+}
+function renderNutr(){
+  const box=$('pNutr');if(!box||!DETAIL)return;
+  const P=FFK.planner,soil=latestSoil(),st=soilTypeOf(soil);
+  let c,prev=null;
+  if(DETAIL.kind==='gruenland'){
+    c=P.grassNutrientCrop({use:$('gUse').value,cuts:+$('gCuts').value,product:$('gProd').value,intensity:$('gLevel').value||null});
+  }else{
+    c=FFK.crops.crop(targetValue());prev=FFK.crops.crop($('pPrev').value);
+  }
+  if(!c){box.innerHTML='';return}
+  box.innerHTML=nutrBox(P.nutrientHints(c,prev,soil,st),P.nutrientSummary(c,st),c.title);
 }
 function arableForm(p){
   const o=p.options||{},rot=p.rotation||[];
   return `${!p.target?'<div class="info">Wähle Vorfrucht und Kultur – oder lass dir unter <b>Empfehlung</b> passende Kulturen vorschlagen.</div>':''}
   <fieldset><legend>Anbau</legend>
   <div class="row"><div><label class="f">Vorfrucht (zuletzt geerntet)</label>${sel('pPrev',cropOptions(true),p.previous)}</div>
-  <div><label class="f">Kultur, die angebaut wird</label>${sel('pTarget',[['','– bitte wählen –'],...cropOptions(false)],p.target)}</div></div>
-  <label class="f">Planung ab ${help('Ab wann geplant wird: Ernte der Vorfrucht bzw. Übernahme der Fläche.')}</label><input type="date" id="pStart" value="${esc(p.start||today())}">
+  <div><label class="f">Kultur, die angebaut wird</label>${sel('pTarget',[['','– bitte wählen –'],...targetOptions()],targetBase(p.target))}</div></div>
+  <div id="pUseBox"${FFK.crops.choiceOf(p.target)?'':' hidden'}><label class="f">Nutzung / Saatzeit ${help('Nutzungsrichtung bzw. Saatzeit der Kultur: bestimmt Saat- und Erntefenster sowie Arbeitsgänge im Plan.')}</label>${sel('pUse',(FFK.crops.choiceOf(p.target)||{options:[]}).options,p.target)}</div>
+  <div id="pNutr"></div>
+  <div class="row"><div><label class="f">Planung ab ${help('Ab wann geplant wird: Ernte der Vorfrucht bzw. Übernahme der Fläche.')}</label><input type="date" id="pStart" value="${esc(p.start||today())}"></div>
+  <div><label class="f">Zwischenfrucht ${help('Zwischen Vorfrucht und Kultur. Ergänzt Aussaat und Beenden im Arbeitsplan, wenn genug Zeit bis zur Saat bleibt.')}</label>${sel('pCatch',Object.entries(CAT.catch_crops||{none:'Keine'}),p.catch_crop||'none')}</div></div>
   </fieldset>
   <fieldset><legend>Folgekulturen (Fruchtfolge)</legend>
   <div class="row">${[0,1,2].map(i=>`<div><label class="f">${i+1}. Folgejahr</label>${sel('pRot'+i,cropOptions(true),rot[i])}</div>`).join('')}</div>
@@ -304,7 +455,7 @@ function arableForm(p){
   <div><label class="f">Arbeitsfenster ${help('Tage, die ein Arbeitsgang auf diesem Schlag dauern darf.')}</label>${sel('pWork',CAT.work_choices.map(n=>[n,n+' Tage']),o.work_days||5)}</div>
   <div><label class="f">Düngung</label>${sel('pFert',[['mineral','Mineraldünger'],['npk','N/P/K getrennt']],o.fertilizer||'mineral')}</div></div>
   <div class="grid2">${chk('pSoilT','Bodenprobe als ersten Schritt',o.soil_sample!==false)}${chk('pStones','Steine sammeln',o.stones)}
-  ${chk('pCover','Zwischenfrucht einplanen',o.cover)}${chk('pOrg','Organische Düngung',o.organic)}</div></fieldset></details>
+  ${chk('pOrg','Organische Düngung',o.organic)}</div></fieldset></details>
   <details${(p.history||[]).length?'':''}><summary class="mut">Anbauhistorie (frühere Jahre – wichtig für Anbaupausen)</summary>
   <table id="histTbl" style="margin-top:6px"></table><button id="histAdd" type="button" style="margin-top:6px">+ Jahr</button>
   <div class="mut">Die Vorfrucht oben zählt automatisch zum Jahr des Planstarts.</div></details>`;
@@ -313,12 +464,19 @@ function grassForm(p){
   const y=p.year||new Date().getFullYear(),fc=p.first_cut||'05-15';
   return `<fieldset><legend>Nutzung</legend><div class="row"><div><label class="f">Planungsjahr</label><input type="number" id="gYear" min="2000" max="2100" value="${y}"></div>
   <div><label class="f">Art</label>${sel('gUse',Object.entries(CAT.grass_use),p.use||'wiese')}</div></div>
+  <div class="row"><div><label class="f">Nutzungsintensität ${help('Setzt Schnittzahl, ersten Schnitt, Schnittabstand und Konservierung auf praxisübliche Richtwerte. Die Werte darunter lassen sich danach anpassen.')}</label>${sel('gLevel',[['','Individuell (Werte unten)'],...Object.entries(FFK.grassland.INTENSITY).map(([k,v])=>[k,v.title])],p.intensity||'')}</div></div>
   <div class="row"><div><label class="f">Schnitte pro Jahr</label>${sel('gCuts',[0,1,2,3,4,5].map(n=>[n,n]),p.cuts??3)}</div>
   <div><label class="f">Erster Schnitt</label><input type="date" id="gFirst" value="${y}-${esc(fc)}"></div></div>
   <div class="row"><div><label class="f">Tage zwischen Schnitten</label><input type="number" id="gInt" min="21" max="90" value="${p.interval||42}"></div>
   <div><label class="f">Konservierung</label>${sel('gProd',Object.entries(CAT.grass_product),p.product||'silage')}</div>
   <div><label class="f">Düngung</label>${sel('gFert',[['mineral','Mineraldünger'],['npk','N/P/K getrennt']],p.fertilizer||'mineral')}</div></div>
-  <div class="grid2">${chk('gSoilT','Bodenprobe im Frühjahr',p.soil_sample!==false)}${chk('gOrg','Gülle/Gärrest im Frühjahr',p.organic)}${chk('gOver','Nachsaat bei Lücken',p.overseed!==false)}</div></fieldset>`;
+  <div class="grid2">${chk('gSoilT','Bodenprobe im Frühjahr',p.soil_sample!==false)}${chk('gOrg','Gülle/Gärrest im Frühjahr',p.organic)}${chk('gOver','Nachsaat bei Lücken',p.overseed!==false)}</div><div id="pNutr"></div></fieldset>`;
+}
+/* Intensitätsstufe gewählt: Richtwerte in die Felder übernehmen (anschließend speichert das Formular). */
+function applyGrassLevel(){
+  const v=FFK.grassland.INTENSITY[$('gLevel').value];if(!v)return;
+  $('gCuts').value=String(v.cuts);$('gInt').value=v.interval;$('gProd').value=v.product;
+  $('gFirst').value=`${$('gYear').value||new Date().getFullYear()}-${v.first_cut}`;
 }
 function renderHist(){
   const t=$('histTbl');if(!t)return;
@@ -333,11 +491,11 @@ function addHist(){const ys=HIST.map(x=>+x.year).filter(Boolean);const st=+(($('
 function planBody(){
   if(DETAIL.kind==='gruenland'){
     const f=$('gFirst').value||`${$('gYear').value}-05-15`;
-    return {year:+$('gYear').value,use:$('gUse').value,cuts:+$('gCuts').value,first_cut:f.slice(5,10),interval:+$('gInt').value,product:$('gProd').value,
+    return {year:+$('gYear').value,use:$('gUse').value,intensity:$('gLevel').value||null,cuts:+$('gCuts').value,first_cut:f.slice(5,10),interval:+$('gInt').value,product:$('gProd').value,
       fertilizer:$('gFert').value,soil_sample:$('gSoilT').checked,organic:$('gOrg').checked,overseed:$('gOver').checked};
   }
-  return {previous:$('pPrev').value||null,target:$('pTarget').value,start:$('pStart').value||today(),
-    options:{tillage:$('pTill').value,work_days:+$('pWork').value,fertilizer:$('pFert').value,stones:$('pStones').checked,cover:$('pCover').checked,organic:$('pOrg').checked,soil_sample:$('pSoilT').checked},
+  return {previous:$('pPrev').value||null,target:targetValue(),start:$('pStart').value||today(),catch_crop:$('pCatch').value||'none',
+    options:{tillage:$('pTill').value,work_days:+$('pWork').value,fertilizer:$('pFert').value,stones:$('pStones').checked,organic:$('pOrg').checked,soil_sample:$('pSoilT').checked},
     rotation:[0,1,2].map(i=>$('pRot'+i).value).filter(Boolean),history:HIST.filter(h=>h.crop&&h.year).map(h=>({crop:h.crop,year:+h.year}))};
 }
 let saving=Promise.resolve();
@@ -348,7 +506,7 @@ async function doSavePlan(){
   const old=d.plan||{},prog=Object.values(old.progress||{}).some(x=>x.done);
   if(prog&&d.kind!=='gruenland'&&(old.target!==b.target||(old.previous||null)!==b.previous||old.start!==b.start)){
     if(!await confirmDlg('Arbeitsplan neu beginnen?','Kultur, Vorfrucht oder Startdatum wurden geändert. Bereits abgehakte Arbeiten werden dabei zurückgesetzt.','Ändern',true)){
-      $('pTarget').value=old.target;$('pPrev').value=old.previous||'';$('pStart').value=old.start;return}
+      setTarget(old.target);$('pPrev').value=old.previous||'';$('pStart').value=old.start;return}
   }
   await post(`/api/fields/${SEL}/plan`,b);saved();
   if($('sugBtn'))$('sugBtn').disabled=false;
@@ -370,7 +528,7 @@ function renderCycles(){
       <div style="flex:1"><b>${esc(c.title)}</b> <span class="mut">${g?'Jahr':'Ernte'} ${c.year}${c.forecast?' · Vorschau':''}</span></div></div>
       ${c.reasons.slice(0,2).map(r=>`<div class="mut">${esc(r)}</div>`).join('')}
       ${c.warnings.length?`<details${ci===0?'':' '}><summary class="mut">⚠ ${c.warnings.length} Hinweis${c.warnings.length>1?'e':''}</summary>${c.warnings.map(w=>`<div class="note">${esc(w)}</div>`).join('')}</details>`:''}
-      ${ci===0&&nextId?'<div class="mut noprint" style="margin:6px 0 2px">Grün markiert: nächste offene Arbeit. Details beim Darüberfahren.</div>':''}<table><tr><th style="width:26px"></th><th>Arbeit</th><th>Zeitraum</th><th class="num">Std.</th></tr>`;
+      ${ci===0&&nextId?'<div class="mut noprint" style="margin:6px 0 2px">Grün markiert: nächste offene Arbeit. Details beim Darüberfahren.</div>':''}<table><thead><tr><th style="width:26px"></th><th>Arbeit</th><th>Zeitraum</th><th class="num">Std.</th></tr></thead>`;
     for(const t of c.tasks){
       const late=!c.forecast&&!t.done&&!t.skipped&&t.finish<t0&&t.kind!=='advisory';
       const cls=t.done?'done':t.skipped?'skip':t.id===nextId?'next':late?'late':'';
@@ -467,12 +625,14 @@ function recItem(it,slot,open){
   const canTake=it.sow||slot===0;
   return `<details class="rec"${open?' open':''}><summary><span class="badge" style="background:${CATCOL[it.category]}">${it.score}</span>
     <span style="flex:1"><b>${esc(it.title)}</b><br><span class="mut">${esc(it.category)} · ${esc(when)}</span></span>
+    ${(it.nutrient||[]).some(h=>h.warn)?'<span class="err" title="Bodenvorrat passt nicht zum Anspruch der Kultur – Details aufklappen">⚠ Boden</span>':''}
     ${canTake?`<button type="button" class="pri" data-take="${esc(it.crop)}">Übernehmen</button>`:''}</summary>
     <div class="mut" style="margin-top:6px">Fruchtfolge <span class="mini" style="width:${it.rotation*0.6}px"></span> ${it.rotation} · Standort <span class="mini" style="width:${it.site*0.6}px"></span> ${it.site}</div>
     <h4>Warum diese Kultur</h4>${own.length?li(own,'pro'):'<div class="mut">Keine standortbezogenen Vorteile erkannt.</div>'}${gen.length?li(gen,'gen'):''}
     ${(it.local||[]).length?`<h4>Standort- und Klimahinweise</h4>${li(it.local,'loc')}`:''}
     <h4>Nachteile an diesem Standort</h4>${it.cons_site.length?li(it.cons_site,'con'):'<div class="mut">Keine erkannt (nur so gut wie die Angaben).</div>'}
-    <h4>Allgemeine Nachteile</h4>${li(it.cons_general,'gen')}</details>`;
+    <h4>Allgemeine Nachteile</h4>${li(it.cons_general,'gen')}
+    ${(it.nutrient||[]).length?`<h4>Bodenversorgung (pH, P, K, Mg)</h4>${it.nutrient.map(h=>`<div class="${h.warn?'note':'info'}">${h.warn?'⚠ ':''}${esc(h.text)}</div>`).join('')}`:''}</details>`;
 }
 let recSeq=0;
 async function runRecommend(){
@@ -482,16 +642,23 @@ async function runRecommend(){
   try{
     const r=await post(`/api/fields/${SEL}/recommend`,{site:siteBody(),slot});if(seq!==recSeq)return;saved();
     const f=FIELDS.find(x=>x.id===SEL);if(f&&!f.has_site){f.has_site=true;renderOnboard()}
+    let nn={items:{},disclaimer:FFK.planner.NUTRIENT_DISCLAIMER};
+    try{nn=FFK.advisor.nutrientNotes(FFK.planner.planFrom(DETAIL.plan||{}),slot,latestSoil(),siteBody())}catch(e){}
+    r.items.forEach(it=>it.nutrient=nn.items[it.crop]||[]);
+    const nWarn=r.items.filter(it=>it.nutrient.some(h=>h.warn)).length;
     const top=r.items.filter(x=>x.score>=58).slice(0,5),rest=r.items.filter(x=>!top.includes(x));
     out.dataset.done='1';
     out.innerHTML=`<div class="mut" style="margin:6px 0">${slot===0?'Kultur':slot+'. Folgejahr'} nach <b>${esc(r.previous||'unbekannter Vorfrucht')}</b>. Punkte: je zur Hälfte Fruchtfolge und Standort.</div>
       ${r.hints.map(h=>`<div class="note">${esc(h)}</div>`).join('')}
       ${r.local&&r.local.hints.length?`<details class="loc" open><summary class="mut" style="margin:6px 0"><b>Standort- und Klimahinweise für diesen Schlag</b></summary>${r.local.hints.map(h=>`<div class="info">${esc(h)}</div>`).join('')}</details>`:''}
+      ${r.catch_crop?`<div class="info cc"><b>Zwischenfrucht: ${esc(r.catch_crop.title)}</b><ul>${r.catch_crop.hints.map(h=>`<li>${esc(h)}</li>`).join('')}</ul></div>`:''}
+      <div class="info">${latestSoil()?`Bodenversorgung aus der Probe vom ${fmt(latestSoil().date)}: ${nWarn?`bei ${nWarn} Kultur${nWarn>1?'en':''} passt der Bodenvorrat (pH, P, K, Mg) nicht zum Anspruch (⚠ Boden).`:'keine Engpässe für die bewerteten Kulturen erkannt.'}`:'Keine Bodenprobe hinterlegt – Hinweise zur Bodenversorgung je Kultur erscheinen, sobald unter <b>Boden</b> eine Probe eingetragen ist.'}
+        <div class="mut" style="font-size:12px">${esc(nn.disclaimer)}</div></div>
       ${top.length?top.map((it,i)=>recItem(it,slot,i===0)).join(''):'<div class="note">Keine Kultur ist hier klar empfehlenswert. Weitere Kulturen unten ansehen und Angaben prüfen.</div>'}
       <details><summary class="mut" style="margin:6px 0">Weitere Kulturen (${rest.length}), absteigend bewertet</summary>${rest.map(it=>recItem(it,slot,false)).join('')}</details>
       <div class="mut">${esc(r.disclaimer)}</div>`;
     out.querySelectorAll('[data-take]').forEach(b=>b.onclick=async ev=>{ev.preventDefault();ev.stopPropagation();
-      const id=slot===0?'pTarget':'pRot'+(slot-1);if(!$(id))return;$(id).value=b.dataset.take;
+      const id=slot===0?'pTarget':'pRot'+(slot-1);if(!$(id))return;if(slot===0)setTarget(b.dataset.take);else $(id).value=b.dataset.take;
       await savePlan();showSub('plan');toast(`${cropTitle(b.dataset.take)} übernommen`)});
   }catch(e){if(seq===recSeq)out.innerHTML=`<div class="note">${esc(e.message)}</div>`}
 }
@@ -570,15 +737,15 @@ async function loadBackups(){
   try{const i=await api('/api/info');
     $('backupList').innerHTML=i.backups.length?`<table>${i.backups.map(b=>`<tr><td>${esc(b.name.replace('daten-','').replace('.json','').replace('-vor-wiederherstellung',' (vor Wiederherstellung)'))}</td><td class="mut">${esc(b.changed)}</td><td><button class="link" data-rb="${esc(b.name)}">wiederherstellen</button></td></tr>`).join('')}</table>`:'<div class="mut">Noch keine Sicherung (entsteht täglich beim ersten Öffnen, sobald Schläge angelegt sind).</div>';
     $('backupList').querySelectorAll('[data-rb]').forEach(b=>b.onclick=async()=>{
-      if(!await confirmDlg('Sicherung wiederherstellen?',`Alle aktuellen Daten werden durch die Sicherung „${esc(b.dataset.rb)}“ ersetzt. Der jetzige Stand wird vorher gesichert.`,'Wiederherstellen',true))return;
-      try{const r=await post('/api/restore-backup',{name:b.dataset.rb});toast(`Wiederhergestellt: ${r.fields} Schläge`);await reloadAll()}catch(e){fail(e)}});
+      try{const data=await FFK.persist.readBackup(b.dataset.rb),old=isOlder(data);
+        if(!await confirmDlg(old?'Älteren Stand wiederherstellen?':'Sicherung wiederherstellen?',old?olderText(data,'Sicherung'):`Alle aktuellen Daten werden durch die Sicherung „${esc(b.dataset.rb)}“ ersetzt. Der jetzige Stand wird vorher gesichert.`+stampRows(data,'Sicherung'),'Wiederherstellen',true))return;const r=await post('/api/restore-backup',{name:b.dataset.rb});toast(`Wiederhergestellt: ${r.fields} Schläge`);await reloadAll()}catch(e){fail(e)}});
   }catch(e){}
 }
 $('restoreBtn').onclick=async()=>{
   const v=await dialog({title:'Sicherung einspielen',text:'Eine zuvor heruntergeladene Sicherungsdatei (.json) auswählen. Alle aktuellen Daten werden ersetzt; der jetzige Stand wird vorher automatisch gesichert.',
     fields:[{id:'file',label:'Sicherungsdatei',type:'file',accept:'.json',required:true}],ok:'Einspielen',danger:true});
   if(!v)return;
-  try{const data=JSON.parse(await v.file.text());const r=await post('/api/restore',data);toast(`Eingespielt: ${r.fields} Schläge`);await reloadAll()}
+  try{const data=JSON.parse(await v.file.text());if(!await okToLoad(data,'Sicherung'))return;const r=await post('/api/restore',data);toast(`Eingespielt: ${r.fields} Schläge`);await reloadAll()}
   catch(e){fail(e instanceof SyntaxError?new Error('Die Datei ist keine gültige Sicherung.'):e)}
 };
 $('exportBtn').onclick=exportData;
@@ -593,7 +760,7 @@ function browserName(){
   return /Edg/.test(b)?'Microsoft Edge':/OPR|Opera/.test(b)?'Opera':/Firefox/.test(b)?'Firefox':/Chrome|Chromium/.test(b)?'Google Chrome':/Safari/.test(b)?'Safari':'diesem Browser'}
 function renderFileCard(){
   const P=FFK.persist,st=P.status(),box=$('fileBox');if(!box)return;
-  $('storeInfo').textContent=`Die Daten liegen im Speicher von ${browserName()} auf diesem Gerät. Öffne den Planer deshalb immer mit demselben Browser (bzw. über das Programmsymbol).`;
+  $('storeInfo').innerHTML=`<div id="lastSaved" style="color:var(--ink);margin-bottom:4px"></div>`+esc(`Die Daten liegen im Speicher von ${browserName()} auf diesem Gerät. Öffne den Planer deshalb immer mit demselben Browser (bzw. über das Programmsymbol).`);renderLastSaved();
   const last=localStorage.getItem('ffk_last_export');
   if(!st.supported){box.innerHTML=`<div class="note">Dieser Browser kann keine Datendatei auf dem PC beschreiben. Die Daten liegen nur im Browser-Speicher – bitte regelmäßig <b>„Sicherung herunterladen“</b> nutzen${last?` (zuletzt am ${fmt(last)})`:''}. Mit Microsoft Edge oder Google Chrome geht es automatisch.</div>`;return}
   if(!st.linked){box.innerHTML=`<div class="mut">Empfohlen: Die Daten zusätzlich in einer Datei auf dem PC speichern (z. B. in „Dokumente“ oder einem OneDrive-Ordner). Jede Änderung wird dann automatisch auch dorthin geschrieben – so gehen die Daten auch beim Löschen der Browserdaten nicht verloren.</div>
@@ -605,18 +772,20 @@ function renderFileCard(){
   const on=(id,fn)=>{if($(id))$(id).onclick=fn};
   on('fileNew',async()=>{try{await P.createFile(STORE.data);toast('Datendatei angelegt – Änderungen werden jetzt automatisch gespeichert.');renderFileCard();renderOnboard();updateFileBanner()}catch(e){if(e.name!=='AbortError')fail(e)}});
   on('fileOpen',async()=>{try{const data=await P.openFile();
-      if(data&&data.fields){if(await confirmDlg('Daten aus der Datei laden?',`Die Datei enthält ${data.fields.length} Schläge. Sollen diese die Daten im Browser ersetzen? Der jetzige Stand wird vorher gesichert.`,'Laden',true)){
+      if(data&&data.fields){const old=isOlder(data);
+        if(await dialog({title:old?'Älteren Stand aus der Datei laden?':'Daten aus der Datei laden?',ok:old?'Trotzdem Datei laden':'Datei laden',cancel:'Browser-Stand behalten',danger:true,
+          text:(old?olderText(data,'Datei'):`Die Datei enthält ${data.fields.length} Schläge. Sollen sie die Daten im Browser ersetzen? Der jetzige Stand wird vorher gesichert.`+stampRows(data,'Datei'))+'<br><br>„Browser-Stand behalten“ überschreibt die Datei mit den Browser-Daten.'})){
         await FFK.persist.backupBeforeRestore(STORE.data);STORE.replace(data);await reloadAll();toast('Daten aus der Datei geladen')}
-        else{STORE.save();toast('Datei verknüpft – sie wird mit den Browser-Daten überschrieben.')}}
-      else{STORE.save();toast('Datei verknüpft')}
+        else{FFK.persist.save(STORE.data,false);toast('Datei verknüpft – sie enthält jetzt den Browser-Stand.')}}
+      else{FFK.persist.save(STORE.data,false);toast('Datei verknüpft')}
       renderFileCard();renderOnboard();updateFileBanner()}catch(e){if(e.name!=='AbortError')fail(e)}});
   on('fileGrant',grantFile);
   on('fileUnlink',async()=>{if(!await confirmDlg('Verknüpfung lösen?','Die Datei bleibt auf dem PC erhalten, wird aber nicht mehr aktualisiert.','Lösen'))return;await P.unlink();renderFileCard();renderOnboard();updateFileBanner()});
 }
 async function grantFile(){
   try{const data=await FFK.persist.reconnect();
-    if(data&&data.fields&&(data.saved_at||'')>(STORE.data.saved_at||'')){STORE.replace(data);await reloadAll();toast('Neuerer Stand aus der Datendatei geladen')}
-    else if(FFK.persist.status().permission==='granted'){STORE.save()}
+    if(data&&data.fields&&(FFK.persist.modified(data)||'')>(FFK.persist.modified(STORE.data)||'')){await FFK.persist.backupBeforeRestore(STORE.data);STORE.replace(data);await reloadAll();toast('Neuerer Stand aus der Datendatei geladen')}
+    else if(FFK.persist.status().permission==='granted'){FFK.persist.save(STORE.data,false)}
     renderFileCard();updateFileBanner()}catch(e){fail(e)}
 }
 function updateFileBanner(){
@@ -656,15 +825,15 @@ function onSave(data){
 }
 const HOOKS={
   info:async()=>({version:FFK.VERSION,backups:await FFK.persist.backups()}),
-  restore:async data=>{FFK.store.checkData(data);localStorage.removeItem('ffk_demo');await FFK.persist.backupBeforeRestore(STORE.data);return STORE.replace(data)},
+  restore:async data=>{FFK.store.checkData(data);FFK.store.migrateCover(data);localStorage.removeItem('ffk_demo');await FFK.persist.backupBeforeRestore(STORE.data);return STORE.replace(data)},
   restoreBackup:async name=>HOOKS.restore(await FFK.persist.readBackup(name)),
 };
 FFK.persist.onError(e=>toast('Speichern in die Datendatei fehlgeschlagen: '+(e.message||e)+' – die Daten sind im Browser gesichert.',true));
 FFK.persist.onExternalChange(async()=>{
   /* In einem anderen Fenster des Planers wurde gespeichert: Stand übernehmen. */
-  const data=await FFK.persist.load();if(!data)return;STORE.data=data;
+  const data=await FFK.persist.load();if(!data)return;FFK.store.migrateCover(data);STORE.data=data;
   if(mode||$('dlg').open){return}
-  const sel=SEL,sub=SUB;SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(false);
+  renderLastSaved();const sel=SEL,sub=SUB;SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(false);
   if(sel&&STORE.field(sel)){SEL=sel;SUB=sub;await loadDetail(true)}else if(sel){$('backBtn').click()}
 });
 window.addEventListener('beforeunload',e=>{if(FFK.persist.busy()){e.preventDefault();e.returnValue=''}});
@@ -674,10 +843,11 @@ window.addEventListener('beforeunload',e=>{if(FFK.persist.busy()){e.preventDefau
     let data=await FFK.persist.load();
     const fst=await FFK.persist.initFile();
     if(fst.linked&&fst.permission==='granted'){
-      try{const fd=await FFK.persist.readLinked();if(fd&&fd.fields&&(fd.saved_at||'')>((data&&data.saved_at)||'')){data=fd;setTimeout(()=>toast('Neuerer Stand aus der Datendatei geladen'),300)}}
+      try{const fd=await FFK.persist.readLinked();if(fd&&fd.fields&&(FFK.persist.modified(fd)||'')>(FFK.persist.modified(data)||'')){data=fd;setTimeout(()=>toast('Neuerer Stand aus der Datendatei geladen'),300)}}
       catch(e){setTimeout(()=>toast('Datendatei nicht lesbar: '+e.message,true),300)}
     }
     STORE=new FFK.store.Store(data,onSave);API=FFK.api.create(STORE,HOOKS);
+    if(FFK.store.migrateCover(STORE.data))STORE.save();
     FFK.persist.dailyBackup(STORE.data).catch(()=>{});FFK.persist.requestPersistence();
     CAT=await api('/api/catalog');initSettings();SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(true);updateFileBanner();
     if(!FIELDS.length&&FARM)map.setView([FARM.lat,FARM.lon],14);

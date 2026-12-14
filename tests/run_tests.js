@@ -147,6 +147,59 @@ test('GeoJSON-Import in UTM (EPSG:25832) wird nach WGS84 umgerechnet', () => {
   assert.strictEqual(F2.geo.pickName(props, null, 1), 'Großer Acker');
 });
 
+test('Import übernimmt Ort/Gemarkung in die Schlagliste', async () => {
+  const F2 = loadCore(true);
+  const sq = [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207], [9.5, 50.2]]];
+  const data = { type: 'FeatureCollection', features: [
+    { type: 'Feature', properties: { NAME: 'A', GEMARKUNG: '150123', GEMA_NAME: 'Altenweddingen', Gemeinde: 'Sülzetal' }, geometry: { type: 'Polygon', coordinates: sq } },
+    { type: 'Feature', properties: { NAME: 'B' }, geometry: { type: 'Polygon', coordinates: sq } }] };
+  const file = { name: 'flaechen.geojson', text: async () => JSON.stringify(data) };
+  const st = new F2.store.Store(null), api = F2.api.create(st, {});
+  assert.strictEqual((await api.request('POST', '/api/import', file)).status, 200);
+  const list = (await api.request('GET', '/api/fields')).body;
+  assert.strictEqual(list.find(f => f.name === 'A').place, 'Altenweddingen, Sülzetal');
+  assert.ok(!('place' in list.find(f => f.name === 'B')));
+});
+
+test('Ort/Gemarkung von Hand setzen, ändern und löschen', async () => {
+  const st = new FFK.store.Store(null), api = FFK.api.create(st, {});
+  const geom = { type: 'Polygon', coordinates: [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207]]] };
+  const { id } = (await api.request('POST', '/api/fields', { name: 'Hang', geometry: geom })).body;
+  const place = async () => (await api.request('GET', '/api/fields')).body[0].place;
+  assert.strictEqual(await place(), undefined);
+  await api.request('POST', '/api/fields/' + id, { name: 'Hang', place: '  Dodendorf ' });
+  assert.strictEqual(await place(), 'Dodendorf');
+  await api.request('POST', '/api/fields/' + id, { name: 'Hang am Wald' });
+  assert.strictEqual(await place(), 'Dodendorf', 'Umbenennen ohne place lässt den Ort stehen');
+  await api.request('POST', '/api/fields/' + id, { name: 'Hang am Wald', place: '' });
+  assert.ok(!('place' in st.data.fields[0]));
+});
+
+test('Zeitstempel lastModified: nur echte Änderungen zählen', async () => {
+  /* persist.js ohne Browser-Speicher laden: Schreibfehler werden still verworfen, geprüft wird nur der Zeitstempel. */
+  const ctx = { console: { error() {}, log() {} }, Math, Date, JSON, setTimeout,
+    indexedDB: { open() { const q = {}; setTimeout(() => q.onerror && q.onerror(), 0); return q; } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  for (const f of ['util.js', 'persist.js']) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf8'), ctx, { filename: f });
+  const P = ctx.FFK.persist;
+  assert.strictEqual(P.modified(null), null);
+  assert.strictEqual(P.modified({ saved_at: '2026-01-01T00:00:00.000Z' }), '2026-01-01T00:00:00.000Z', 'ältere Daten: saved_at');
+  const old = { fields: [], saved_at: '2026-01-01T00:00:00.000Z' };
+  P.save(old, false);
+  assert.strictEqual(old.lastModified, '2026-01-01T00:00:00.000Z', 'nur schreiben übernimmt saved_at');
+  assert.ok(old.saved_at > old.lastModified);
+  const d = { fields: [] };
+  P.save(d);
+  assert.ok(d.lastModified && d.lastModified === d.saved_at);
+  const first = d.lastModified;
+  await new Promise(r => setTimeout(r, 5));
+  P.save(d, false);
+  assert.strictEqual(d.lastModified, first, 'nur schreiben ändert lastModified nicht');
+  assert.ok(d.saved_at > first);
+  await P.flush();
+});
+
 test('Beispielbetrieb lässt sich zu jedem Datum aufbauen und einspielen', async () => {
   const F2 = loadCore(true), U2 = F2.util;
   /* Bodenproben dürfen nicht in der Zukunft liegen: geprüft werden Stichtage bis heute. */
@@ -168,6 +221,83 @@ test('Beispielbetrieb lässt sich zu jedem Datum aufbauen und einspielen', async
     }
     assert.strictEqual((await api.request('GET', '/api/workload?year=' + y)).status, 200);
   }
+});
+
+test('Zwischenfrucht: Arbeitsschritte je Art und abwärtskompatible Pläne', () => {
+  const P = FFK.planner;
+  const ids = (plan, i) => P.project(plan)[i || 0].tasks.map(t => t.id);
+  /* Ohne Feld bzw. mit ungültigem Wert: identisch zu „Keine“. */
+  const base = { previous: 'WHEAT', target: 'MAIZE', start: '2026-08-01', rotation: ['WHEAT'] };
+  const legacy = P.planFrom(base);
+  assert.strictEqual(legacy.catch_crop, 'none');
+  assert.strictEqual(P.planFrom({ ...base, catch_crop: 'quatsch' }).catch_crop, 'none');
+  assert.deepStrictEqual(norm(P.project(legacy)), norm(P.project(P.planFrom({ ...base, catch_crop: 'none' }))));
+  assert.ok(ids(legacy).includes('flush') && !ids(legacy).includes('ccSow'));
+  assert.strictEqual(P.planJson(legacy).catch_crop, 'none');
+  for (const cc of ['frost', 'hardy', 'legume']) {
+    const plan = P.planFrom({ ...base, catch_crop: cc });
+    const tasks = P.project(plan)[0].tasks, sow = P.find(tasks, 'ccSow'), end = P.find(tasks, 'ccEnd'), main = P.find(tasks, 'sow');
+    assert.ok(sow && end, cc);
+    assert.ok(sow.start >= P.find(tasks, 'stubble').finish, cc + ': Saat nach Stoppelbearbeitung');
+    assert.ok(end.start - sow.finish >= 42 && end.finish < main.start, cc + ': Beenden vor der Hauptkultur');
+    assert.ok(end.finish < P.find(tasks, 'primary').start, cc + ': Beenden vor der Grundbodenbearbeitung');
+    assert.ok(!ids(plan).includes('flush'), cc);
+    assert.ok(!ids(plan, 1).includes('ccSow'), cc + ': nur vor der Hauptkultur');
+    assert.strictEqual(P.planJson(plan).catch_crop, cc);
+  }
+  const frost = P.find(P.project(P.planFrom({ ...base, catch_crop: 'frost' }))[0].tasks, 'ccEnd');
+  assert.ok(frost.optional, 'abgefrorene Reste nur bei Bedarf bearbeiten');
+  const us = P.project(P.planFrom({ ...base, catch_crop: 'undersow' }))[0];
+  assert.ok(!us.tasks.some(t => t.id === 'stubble' || t.id === 'ccSow'));
+  assert.ok(P.find(us.tasks, 'ccCheck') && P.find(us.tasks, 'ccEnd'));
+  /* Zu wenig Zeit vor einer Winterung: nicht eingeplant, mit Warnung. */
+  const short = P.project(P.planFrom({ previous: 'CANOLA', target: 'WHEAT', start: '2026-07-25', catch_crop: 'frost' }))[0];
+  assert.ok(!P.find(short.tasks, 'ccSow') && P.find(short.tasks, 'flush'));
+  assert.ok(short.warnings.some(w => w.startsWith('Zwischenfrucht')));
+});
+
+test('Zwischenfrucht: alte Ankreuzoption wird in die Auswahl übernommen', () => {
+  const geom = { type: 'Polygon', coordinates: [[[9, 50], [9.001, 50], [9.001, 50.001], [9, 50]]] };
+  const plan = (o, cc) => ({ previous: 'WHEAT', target: 'MAIZE', start: '2026-08-01', options: o, ...(cc ? { catch_crop: cc } : {}) });
+  const data = { fields: [
+    { id: 'a', name: 'A', area_ha: 1, geometry: geom, plan: plan({ tillage: 'mulch', cover: true }) },
+    { id: 'b', name: 'B', area_ha: 1, geometry: geom, plan: plan({ cover: true }, 'hardy') },
+    { id: 'c', name: 'C', area_ha: 1, geometry: geom, plan: plan({ cover: false }) },
+    { id: 'd', name: 'D', area_ha: 1, geometry: geom, plan: null },
+    { id: 'e', name: 'E', area_ha: 1, geometry: geom, kind: 'gruenland', plan: { year: 2026 } },
+  ] };
+  assert.strictEqual(FFK.store.migrateCover(data), 2);
+  const [a, b, c] = data.fields.map(f => f.plan);
+  assert.strictEqual(a.catch_crop, 'frost');
+  assert.strictEqual(a.options.cover, false);
+  assert.strictEqual(a.options.tillage, 'mulch');
+  assert.strictEqual(b.catch_crop, 'hardy', 'vorhandene Auswahl bleibt');
+  assert.strictEqual(c.catch_crop, undefined);
+  assert.strictEqual(FFK.store.migrateCover(data), 0, 'nur einmal');
+  const tasks = new FFK.store.Store(data).detail('a').cycles[0].tasks.map(t => t.id);
+  assert.ok(tasks.includes('ccSow') && !tasks.includes('coverSow'));
+});
+
+test('Zwischenfrucht: Hinweise in der Empfehlung (Erosion, Stickstoff)', async () => {
+  const st = new FFK.store.Store(null), api = FFK.api.create(st);
+  const geom = { type: 'Polygon', coordinates: [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207]]] };
+  const id = (await api.request('POST', '/api/fields', { name: 'Hang', geometry: geom })).body.id;
+  await api.request('POST', `/api/fields/${id}/plan`, { previous: 'WHEAT', target: 'MAIZE', start: '2026-08-01' });
+  let r = await api.request('POST', `/api/fields/${id}/recommend`, { site: { soil_type: 'Lehm', erosion: true }, slot: 0 });
+  assert.strictEqual(r.body.catch_crop, undefined, 'ohne Zwischenfrucht kein Hinweis');
+  await api.request('POST', `/api/fields/${id}/plan`, { catch_crop: 'legume' });
+  assert.strictEqual(st.field(id).plan.catch_crop, 'legume');
+  const d = (await api.request('GET', `/api/fields/${id}`)).body;
+  assert.ok(d.cycles[0].tasks.some(t => t.id === 'ccSow' && t.kind === 'coverSow' && t.hours > 0));
+  r = await api.request('POST', `/api/fields/${id}/recommend`, { slot: 0 });
+  const cc = r.body.catch_crop;
+  assert.strictEqual(cc.key, 'legume');
+  assert.strictEqual(cc.planned, true);
+  assert.ok(cc.hints.some(h => h.startsWith('Erosionsschutz (Hanglage)')));
+  assert.ok(cc.hints.some(h => h.startsWith('Stickstoff') && h.includes('Luftstickstoff')));
+  r = await api.request('POST', `/api/fields/${id}/recommend`, { slot: 1 });
+  assert.strictEqual(r.body.catch_crop, undefined, 'nur vor der Hauptkultur');
+  assert.ok(FFK.store.catalog().catch_crops.undersow);
 });
 
 test('Datumsrechnung über Monats- und Jahresgrenzen', () => {

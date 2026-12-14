@@ -22,6 +22,65 @@
 - Die Punktebewertung bleibt unverändert und stimmt weiterhin mit der Python-Referenz überein; die neuen
   Hinweise ergänzen sie nur.
 
+## Version 2.2 – Nutzungsrichtungen, Zwischenfrucht und Bodenversorgung
+
+**Acker: Kultur und Nutzung / Saatzeit getrennt wählen**
+- Bei der Hauptkultur wird zuerst die Kultur gewählt (z. B. Mais, Gerste, Luzerne), darunter die
+  Nutzungsrichtung bzw. Saatzeit, etwa Körnermais oder Silomais, Winter-, Sommer- oder Braugerste.
+  Bei Kulturen ohne Varianten bleibt das zweite Feld ausgeblendet.
+- Neue Varianten mit eigenem Arbeitsplan:
+  - **Sommergerste (Braugerste):** nur eine Stickstoffgabe, Hinweis zum Proteingehalt.
+  - **Grünroggen (Futter/Biogas):** Ernte als Ganzpflanze im April/Mai, danach z. B. Silomais.
+  - **Triticale (Ganzpflanzensilage, GPS):** Häckseln in der Milch-/Teigreife im Juni/Juli.
+  - **Wintererbsen:** Herbstsaat, Ernte im Juli.
+  - **Luzerne und Kleegras als Gründüngung:** Schröpf- und Mulchschnitte statt Futterabfuhr, zum Schluss
+    „Gründüngung umbrechen / einarbeiten“. Bei Frühjahrssaat liegt der Umbruch im Herbst, bei Saat im
+    August im folgenden Frühjahr.
+- Die Varianten zählen für Anbaupausen und Fruchtfolgebewertung zu ihrer Grundkultur (Kleegras zur
+  Gründüngung nach Kleegras gilt als Wiederholung). „Folgekulturen vorschlagen“ und die Empfehlung
+  schlagen weiterhin nur die Standardkulturen vor; die Varianten lassen sich überall von Hand wählen.
+
+**Dauergrünland: Nutzungsintensität**
+- Neue Auswahl „Nutzungsintensität“. Sie setzt Schnittzahl, ersten Schnitt, Schnittabstand und Konservierung
+  auf Richtwerte, die sich danach noch anpassen lassen:
+  - Extensiv / 1–2 Schnitte (Heu): 2 Schnitte ab 15.06., Abstand 70 Tage, keine Stickstoffgaben zwischen
+    den Schnitten.
+  - Mittel / 3 Schnitte: ab 20.05., Abstand 49 Tage, Silage.
+  - Intensiv / 4+ Schnitte (Silage): 5 Schnitte ab 05.05., Abstand 35 Tage.
+- Die Schnitttermine im Arbeitsplan richten sich danach; jede Stufe bringt eigene Hinweise zum Mähen mit.
+
+**Zwischenfrucht je Schlag**
+- Unter „Anbau“ lässt sich eine Zwischenfrucht zwischen Vorfrucht und Kultur
+  wählen: abfrierend (z. B. Senf / Phacelia), winterhart / Begrünung, Leguminosen-Mischung (N-Bindung) oder
+  Untersaat. Der Arbeitsplan ergänzt dann die Aussaat nach der Stoppelbearbeitung und das Beenden
+  (Mulchen / Einarbeiten) vor der Grundbodenbearbeitung; bei Untersaat entfällt die Stoppelbearbeitung.
+  Reicht die Zeit bis zur Saat nicht (unter 6 Wochen Wachstum), wird sie mit Hinweis nicht eingeplant.
+- Die Empfehlung zeigt zur gewählten Zwischenfrucht Hinweise zu Erosionsschutz (besonders bei Hanglage)
+  und Stickstoffbindung bzw. -konservierung.
+- Bestehende Pläne ohne Angabe gelten als „Keine“ und bleiben unverändert.
+- Die bisherige Ankreuzoption „Zwischenfrucht einplanen“ (unter Bewirtschaftung) entfällt. Wo sie
+  angekreuzt war, wird beim Start bzw. beim Einspielen einer Sicherung einmalig „Abfrierend“ als
+  Zwischenfrucht vor der Hauptkultur übernommen. In den Folgejahren (Vorschau) wird keine allgemeine
+  Zwischenfrucht mehr eingeplant.
+
+**Bodenprobe, Kultur und Vorfrucht verknüpft**
+- Jede Kultur hat eine einfache Einstufung ihres Anspruchs an pH, Phosphor, Kalium und Magnesium und
+  der Nährstoffe, die mit dem Erntegut in großer Menge abgefahren werden (z. B. viel Kalium bei Luzerne,
+  Kleegras, Silomais; hoher pH-Anspruch bei Luzerne, Gerste, Raps). Dauergrünland wird nach Schnittzahl,
+  Heu/Silage und Weide eingestuft.
+- Liegt die letzte Bodenprobe niedrig (Gehaltsklasse A oder B) oder ist der pH für die Kultur zu niedrig,
+  erscheint ein Praxis-Hinweis direkt bei der Kulturwahl und je Kultur in der Empfehlung (⚠ Boden), z. B.
+  „Achtung: Hohe Kalium-Abfuhr durch Luzerne bei niedrigem K-Bodenvorrat“. Stark abfahrende Vorfrüchte
+  werden berücksichtigt.
+- Die Hinweise sind eine Orientierung für die Fruchtfolge und ersetzen keine Düngebedarfsermittlung; Punkte
+  und Reihenfolge der Empfehlung ändern sich dadurch nicht.
+
+**Verträglichkeit**
+- Bestehende Pläne und Sicherungen bleiben unverändert: alle bisherigen Kulturen behalten Kennung, Namen und
+  Arbeitsplan, Grünlandpläne ohne Intensität gelten als „Individuell“, Pläne ohne Zwischenfrucht als „Keine“.
+  Der Abgleich mit der Python-Referenz liefert weiterhin 2.351 von 2.351 identischen Prüfungen. Die
+  Neuerungen dieser Version gibt es nur in der Browser-Version, nicht in der Python-Referenz.
+
 ## Version 2.1 – online nutzbar und zum Ausprobieren
 
 - **Online-Version:** Der Planer lässt sich über GitHub Pages (oder jeden anderen Webspace) als Internetseite

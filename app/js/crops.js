@@ -8,7 +8,60 @@
   for (const c of D.crops) {
     CROPS[c.name] = Object.freeze({ ...c, sow: c.sow.slice(), harvest: c.harvest.slice(), key: c.base || c.name });
   }
-  const SUGGESTABLE = Object.keys(CROPS).filter(n => !['cover', 'grass'].includes(CROPS[n].group));
+
+  /* Praxis-Varianten (Nutzungsrichtung bzw. Saatzeit). Sie ergänzen die Standardkulturen, ohne deren IDs
+     oder Werte zu ändern. `base` verknüpft sie für Anbaupausen und Fruchtfolgebewertung mit der Grundkultur.
+     Varianten werden nicht automatisch vorgeschlagen (Vorschlag/Empfehlung bleiben bei den Standardkulturen). */
+  const EXTRA_GROUPS = { greenManure: 'Gründüngung (Leguminosen-Gemenge)' };
+  const VARIANT_CROPS = [
+    { name: 'MALTBARLEY', title: 'Sommergerste (Braugerste)', group: 'springCereal', sow: [3, 4], harvest: [7, 8], family: 'cereal', pause: 0, base: 'BARLEY',
+      n_max: 1,
+      hints: ['Braugerste: verhaltene, früh abgeschlossene N-Düngung (Zielwert Rohprotein ca. 9,5–11,5 %); Vertrags- und Sortenvorgaben der Mälzerei beachten.'],
+      harvest_detail: 'Erst bei voller Reife und trockenem Korn dreschen; Keimfähigkeit, Vollgerstenanteil und Proteingehalt sind Qualitätsmerkmale.' },
+    { name: 'GREENRYE', title: 'Grünroggen (Futter/Biogas)', group: 'winterCereal', sow: [9, 10], harvest: [4, 5], family: 'cereal', pause: 0, base: 'RYE',
+      n_max: 1,
+      hints: ['Grünroggen: Ernte als Ganzpflanze zum Ährenschieben im Frühjahr; danach Zweitfrucht (z. B. Silomais, Sorghum) zügig bestellen. Auf trockenen Standorten kann der Wasserverbrauch des Grünroggens die Zweitfrucht begrenzen.'],
+      harvest_label: 'Ernte: Grünroggen mähen / häckseln',
+      harvest_detail: 'Zum Ährenschieben (BBCH ca. 51–55) mähen, kurz anwelken und silieren; Folgekultur direkt anschließen.' },
+    { name: 'TRITICALE_GPS', title: 'Triticale (Ganzpflanzensilage, GPS)', group: 'winterCereal', sow: [9, 10], harvest: [6, 7], family: 'cereal', pause: 0, base: 'TRITICALE',
+      hints: ['GPS-Nutzung: Ernte in der Milch-/Teigreife (ca. 30–40 % TM); frühe Räumung ermöglicht Zwischen- oder Zweitfrucht.'],
+      harvest_label: 'Ernte: Triticale-GPS häckseln',
+      harvest_detail: 'Ganzpflanze in der Milch-/Teigreife häckseln (ca. 30–40 % TM); Silo vorbereiten, zügig verdichten und abdecken.' },
+    { name: 'WINTERPEA', title: 'Wintererbsen', group: 'legume', sow: [9, 10], harvest: [7], family: 'legume', pause: 6, base: 'PEA',
+      hints: ['Wintererbsen: winterharte Sorte wählen; nicht zu früh säen (Auswinterungs- und Krankheitsrisiko).'] },
+    { name: 'ALFALFA_GREEN', title: 'Luzerne (Gründüngung)', group: 'greenManure', sow: [3, 4, 8], harvest: [3, 4, 9, 10], family: 'legume', pause: 5, base: 'ALFALFA',
+      harvest_after: 150, mulch: true,
+      hints: ['Gründüngung: Aufwuchs wird gemulcht und verbleibt auf der Fläche (keine Futterabfuhr). Freigesetzten Stickstoff in der Düngebedarfsermittlung der Folgekultur anrechnen.'],
+      harvest_label: 'Gründüngung umbrechen / einarbeiten', harvest_kind: 'incorporate',
+      harvest_detail: 'Flach mulchen und einarbeiten; Folgekultur zeitnah bestellen, damit der freigesetzte Stickstoff genutzt wird. Herbstumbruch nur mit nachfolgender Winterung.' },
+    { name: 'CLOVER_GREEN', title: 'Kleegras (Gründüngung)', group: 'greenManure', sow: [3, 4, 8], harvest: [3, 4, 9, 10], family: 'legume', pause: 5, base: 'CLOVER',
+      harvest_after: 150, mulch: true,
+      hints: ['Gründüngung: Aufwuchs wird gemulcht und verbleibt auf der Fläche (keine Futterabfuhr). Freigesetzten Stickstoff in der Düngebedarfsermittlung der Folgekultur anrechnen.'],
+      harvest_label: 'Gründüngung umbrechen / einarbeiten', harvest_kind: 'incorporate',
+      harvest_detail: 'Flach mulchen und einarbeiten; Folgekultur zeitnah bestellen, damit der freigesetzte Stickstoff genutzt wird. Herbstumbruch nur mit nachfolgender Winterung.' },
+  ];
+  const VARIANT_NAMES = [];
+  for (const c of VARIANT_CROPS) {
+    if (c.name in CROPS) continue;
+    CROPS[c.name] = Object.freeze({ ...c, sow: c.sow.slice(), harvest: c.harvest.slice(), key: c.base || c.name, variant: true });
+    VARIANT_NAMES.push(c.name);
+  }
+  const GROUP_NAMES = Object.assign({}, D.group_names, EXTRA_GROUPS);
+
+  /* Auswahl „Kultur → Nutzungsrichtung / Saatzeit“ für die Oberfläche. Die erste Option ist die Standardkultur. */
+  const CHOICES = [
+    { id: 'wheat', title: 'Weizen', options: [['WHEAT', 'Winterweizen (Herbstsaat)'], ['SPRINGWHEAT', 'Sommerweizen (Frühjahrssaat)']] },
+    { id: 'barley', title: 'Gerste', options: [['BARLEY', 'Wintergerste (Herbstsaat)'], ['SPRINGBARLEY', 'Sommergerste – Futtergerste (Frühjahrssaat)'], ['MALTBARLEY', 'Sommergerste – Braugerste (Frühjahrssaat)']] },
+    { id: 'rye', title: 'Roggen', options: [['RYE', 'Körnernutzung (Drusch)'], ['GREENRYE', 'Grünroggen – Futter/Biogas (Ernte im Frühjahr)']] },
+    { id: 'triticale', title: 'Triticale', options: [['TRITICALE', 'Körnernutzung (Drusch)'], ['TRITICALE_GPS', 'Ganzpflanzensilage (GPS)']] },
+    { id: 'maize', title: 'Mais', options: [['MAIZE', 'Körnermais (Drusch)'], ['SILAGEMAIZE', 'Silomais (Häckseln, Futter/Biogas)']] },
+    { id: 'pea', title: 'Erbsen', options: [['PEA', 'Sommererbsen (Frühjahrssaat)'], ['WINTERPEA', 'Wintererbsen (Herbstsaat)']] },
+    { id: 'alfalfa', title: 'Luzerne', options: [['ALFALFA', 'Futternutzung (Schnitt, Abfuhr)'], ['ALFALFA_GREEN', 'Gründüngung (Mulchen, Umbruch)']] },
+    { id: 'clover', title: 'Klee / Kleegras', options: [['CLOVER', 'Futternutzung (Schnitt, Abfuhr)'], ['CLOVER_GREEN', 'Gründüngung (Mulchen, Umbruch)']] },
+  ].filter(ch => ch.options.every(([n]) => n in CROPS));
+  const choiceOf = name => CHOICES.find(ch => ch.options.some(([n]) => n === name)) || null;
+
+  const SUGGESTABLE = Object.keys(CROPS).filter(n => !['cover', 'grass', 'greenManure'].includes(CROPS[n].group) && !CROPS[n].variant);
   const crop = name => (typeof name === 'string' && name in CROPS) ? CROPS[name] : null;
 
   function rotationScore(prev, nxt, history, year) {
@@ -62,5 +115,5 @@
     return [score, reasons];
   }
 
-  FFK.crops = { CROPS, SUGGESTABLE, GROUP_NAMES: D.group_names, crop, rotationScore };
+  FFK.crops = { CROPS, SUGGESTABLE, GROUP_NAMES, VARIANT_NAMES, CHOICES, choiceOf, crop, rotationScore };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
