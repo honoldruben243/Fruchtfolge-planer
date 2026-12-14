@@ -147,6 +147,20 @@ test('GeoJSON-Import in UTM (EPSG:25832) wird nach WGS84 umgerechnet', () => {
   assert.strictEqual(F2.geo.pickName(props, null, 1), 'Großer Acker');
 });
 
+test('Import übernimmt Ort/Gemarkung in die Schlagliste', async () => {
+  const F2 = loadCore(true);
+  const sq = [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207], [9.5, 50.2]]];
+  const data = { type: 'FeatureCollection', features: [
+    { type: 'Feature', properties: { NAME: 'A', GEMARKUNG: '150123', GEMA_NAME: 'Altenweddingen', Gemeinde: 'Sülzetal' }, geometry: { type: 'Polygon', coordinates: sq } },
+    { type: 'Feature', properties: { NAME: 'B' }, geometry: { type: 'Polygon', coordinates: sq } }] };
+  const file = { name: 'flaechen.geojson', text: async () => JSON.stringify(data) };
+  const st = new F2.store.Store(null), api = F2.api.create(st, {});
+  assert.strictEqual((await api.request('POST', '/api/import', file)).status, 200);
+  const list = (await api.request('GET', '/api/fields')).body;
+  assert.strictEqual(list.find(f => f.name === 'A').place, 'Altenweddingen, Sülzetal');
+  assert.ok(!('place' in list.find(f => f.name === 'B')));
+});
+
 test('Beispielbetrieb lässt sich zu jedem Datum aufbauen und einspielen', async () => {
   const F2 = loadCore(true), U2 = F2.util;
   /* Bodenproben dürfen nicht in der Zukunft liegen: geprüft werden Stichtage bis heute. */
