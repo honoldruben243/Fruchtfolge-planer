@@ -380,7 +380,8 @@ function arableForm(p){
   <fieldset><legend>Anbau</legend>
   <div class="row"><div><label class="f">Vorfrucht (zuletzt geerntet)</label>${sel('pPrev',cropOptions(true),p.previous)}</div>
   <div><label class="f">Kultur, die angebaut wird</label>${sel('pTarget',[['','– bitte wählen –'],...cropOptions(false)],p.target)}</div></div>
-  <label class="f">Planung ab ${help('Ab wann geplant wird: Ernte der Vorfrucht bzw. Übernahme der Fläche.')}</label><input type="date" id="pStart" value="${esc(p.start||today())}">
+  <div class="row"><div><label class="f">Planung ab ${help('Ab wann geplant wird: Ernte der Vorfrucht bzw. Übernahme der Fläche.')}</label><input type="date" id="pStart" value="${esc(p.start||today())}"></div>
+  <div><label class="f">Zwischenfrucht ${help('Zwischen Vorfrucht und Kultur. Ergänzt Aussaat und Beenden im Arbeitsplan, wenn genug Zeit bis zur Saat bleibt.')}</label>${sel('pCatch',Object.entries(CAT.catch_crops||{none:'Keine'}),p.catch_crop||'none')}</div></div>
   </fieldset>
   <fieldset><legend>Folgekulturen (Fruchtfolge)</legend>
   <div class="row">${[0,1,2].map(i=>`<div><label class="f">${i+1}. Folgejahr</label>${sel('pRot'+i,cropOptions(true),rot[i])}</div>`).join('')}</div>
@@ -390,7 +391,7 @@ function arableForm(p){
   <div><label class="f">Arbeitsfenster ${help('Tage, die ein Arbeitsgang auf diesem Schlag dauern darf.')}</label>${sel('pWork',CAT.work_choices.map(n=>[n,n+' Tage']),o.work_days||5)}</div>
   <div><label class="f">Düngung</label>${sel('pFert',[['mineral','Mineraldünger'],['npk','N/P/K getrennt']],o.fertilizer||'mineral')}</div></div>
   <div class="grid2">${chk('pSoilT','Bodenprobe als ersten Schritt',o.soil_sample!==false)}${chk('pStones','Steine sammeln',o.stones)}
-  ${chk('pCover','Zwischenfrucht einplanen',o.cover)}${chk('pOrg','Organische Düngung',o.organic)}</div></fieldset></details>
+  ${chk('pOrg','Organische Düngung',o.organic)}</div></fieldset></details>
   <details${(p.history||[]).length?'':''}><summary class="mut">Anbauhistorie (frühere Jahre – wichtig für Anbaupausen)</summary>
   <table id="histTbl" style="margin-top:6px"></table><button id="histAdd" type="button" style="margin-top:6px">+ Jahr</button>
   <div class="mut">Die Vorfrucht oben zählt automatisch zum Jahr des Planstarts.</div></details>`;
@@ -422,8 +423,8 @@ function planBody(){
     return {year:+$('gYear').value,use:$('gUse').value,cuts:+$('gCuts').value,first_cut:f.slice(5,10),interval:+$('gInt').value,product:$('gProd').value,
       fertilizer:$('gFert').value,soil_sample:$('gSoilT').checked,organic:$('gOrg').checked,overseed:$('gOver').checked};
   }
-  return {previous:$('pPrev').value||null,target:$('pTarget').value,start:$('pStart').value||today(),
-    options:{tillage:$('pTill').value,work_days:+$('pWork').value,fertilizer:$('pFert').value,stones:$('pStones').checked,cover:$('pCover').checked,organic:$('pOrg').checked,soil_sample:$('pSoilT').checked},
+  return {previous:$('pPrev').value||null,target:$('pTarget').value,start:$('pStart').value||today(),catch_crop:$('pCatch').value||'none',
+    options:{tillage:$('pTill').value,work_days:+$('pWork').value,fertilizer:$('pFert').value,stones:$('pStones').checked,organic:$('pOrg').checked,soil_sample:$('pSoilT').checked},
     rotation:[0,1,2].map(i=>$('pRot'+i).value).filter(Boolean),history:HIST.filter(h=>h.crop&&h.year).map(h=>({crop:h.crop,year:+h.year}))};
 }
 let saving=Promise.resolve();
@@ -556,6 +557,7 @@ async function runRecommend(){
     out.dataset.done='1';
     out.innerHTML=`<div class="mut" style="margin:6px 0">${slot===0?'Kultur':slot+'. Folgejahr'} nach <b>${esc(r.previous||'unbekannter Vorfrucht')}</b>. Punkte: je zur Hälfte Fruchtfolge und Standort.</div>
       ${r.hints.map(h=>`<div class="note">${esc(h)}</div>`).join('')}
+      ${r.catch_crop?`<div class="info cc"><b>Zwischenfrucht: ${esc(r.catch_crop.title)}</b><ul>${r.catch_crop.hints.map(h=>`<li>${esc(h)}</li>`).join('')}</ul></div>`:''}
       ${top.length?top.map((it,i)=>recItem(it,slot,i===0)).join(''):'<div class="note">Keine Kultur ist hier klar empfehlenswert. Weitere Kulturen unten ansehen und Angaben prüfen.</div>'}
       <details><summary class="mut" style="margin:6px 0">Weitere Kulturen (${rest.length}), absteigend bewertet</summary>${rest.map(it=>recItem(it,slot,false)).join('')}</details>
       <div class="mut">${esc(r.disclaimer)}</div>`;
@@ -727,13 +729,13 @@ function onSave(data){
 }
 const HOOKS={
   info:async()=>({version:FFK.VERSION,backups:await FFK.persist.backups()}),
-  restore:async data=>{FFK.store.checkData(data);localStorage.removeItem('ffk_demo');await FFK.persist.backupBeforeRestore(STORE.data);return STORE.replace(data)},
+  restore:async data=>{FFK.store.checkData(data);FFK.store.migrateCover(data);localStorage.removeItem('ffk_demo');await FFK.persist.backupBeforeRestore(STORE.data);return STORE.replace(data)},
   restoreBackup:async name=>HOOKS.restore(await FFK.persist.readBackup(name)),
 };
 FFK.persist.onError(e=>toast('Speichern in die Datendatei fehlgeschlagen: '+(e.message||e)+' – die Daten sind im Browser gesichert.',true));
 FFK.persist.onExternalChange(async()=>{
   /* In einem anderen Fenster des Planers wurde gespeichert: Stand übernehmen. */
-  const data=await FFK.persist.load();if(!data)return;STORE.data=data;
+  const data=await FFK.persist.load();if(!data)return;FFK.store.migrateCover(data);STORE.data=data;
   if(mode||$('dlg').open){return}
   renderLastSaved();const sel=SEL,sub=SUB;SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(false);
   if(sel&&STORE.field(sel)){SEL=sel;SUB=sub;await loadDetail(true)}else if(sel){$('backBtn').click()}
@@ -749,6 +751,7 @@ window.addEventListener('beforeunload',e=>{if(FFK.persist.busy()){e.preventDefau
       catch(e){setTimeout(()=>toast('Datendatei nicht lesbar: '+e.message,true),300)}
     }
     STORE=new FFK.store.Store(data,onSave);API=FFK.api.create(STORE,HOOKS);
+    if(FFK.store.migrateCover(STORE.data))STORE.save();
     FFK.persist.dailyBackup(STORE.data).catch(()=>{});FFK.persist.requestPersistence();
     CAT=await api('/api/catalog');initSettings();SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(true);updateFileBanner();
     if(!FIELDS.length&&FARM)map.setView([FARM.lat,FARM.lon],14);

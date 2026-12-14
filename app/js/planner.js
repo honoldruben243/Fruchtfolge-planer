@@ -11,6 +11,18 @@
   const SOIL_MAX_AGE_YEARS = 6;
   const OPTION_KEYS = ['tillage', 'work_days', 'stones', 'cover', 'organic', 'fertilizer', 'soil_sample'];
 
+  /* Zwischenfrucht zwischen Vorfrucht und Hauptkultur (gilt nur für die erste Kultur des Plans). */
+  const CATCH_CROPS = {
+    none: 'Keine',
+    frost: 'Abfrierend (z. B. Senf / Phacelia)',
+    hardy: 'Winterhart / Begrünung',
+    legume: 'Leguminosen-Mischung (N-Bindung)',
+    undersow: 'Untersaat',
+  };
+  const CATCH_MIN_GROWTH = 42;   /* Tage Wachstum bis zum Beenden, darunter lohnt die Aussaat nicht */
+  const CATCH_LATEST_SOW = { frost: [9, 15], hardy: [10, 15], legume: [8, 31] };
+  const catchCropOf = v => (typeof v === 'string' && U.has(CATCH_CROPS, v)) ? v : 'none';
+
   function defaultOptions() {
     return { tillage: 'mulch', work_days: 5, stones: false, cover: false, organic: false, fertilizer: 'mineral', soil_sample: true };
   }
@@ -102,9 +114,106 @@
 
   const find = (tasks, tid) => tasks.find(t => t.id === tid) || null;
 
+  /* Zeitfenster der Zwischenfrucht oder null (dann mit Warnung, warum sie nicht eingeplant wird). */
+  function catchCropWindows(cc, target, mode, now, sow, work, buffer, stoneWork, residue, stubbleStart, warnings) {
+    const name = CATCH_CROPS[cc];
+    /* Beenden vor der Grundbodenbearbeitung bzw. vor der Saat (Rotte, Wasserhaushalt, Saatbett). */
+    const primaryStart = (mode === 'plow' || mode === 'mulch') ? sow - (buffer + work + stoneWork) - work : sow - 7;
+    const endFinish = Math.min(sow - 10, primaryStart - 2);
+    const endStart = endFinish - Math.max(2 * work, 14);
+    if (cc === 'undersow') {
+      if (endStart < now + 7) {
+        warnings.push(`Zwischenfrucht „${name}“: bis zur Aussaat von ${target.title} bleibt zu wenig Zeit – Untersaat nicht eingeplant.`);
+        return null;
+      }
+      return { checkStart: now, sowStart: null, sowEnd: null, endStart, endFinish, noFrost: false };
+    }
+    let sowStart = stubbleStart !== null ? stubbleStart + work + 1 : now + (residue ? work + 1 : 2);
+    const sowEnd = sowStart + work + 3;
+    if (endStart - sowEnd < CATCH_MIN_GROWTH) {
+      warnings.push(`Zwischenfrucht „${name}“: bis zur Aussaat von ${target.title} bleiben keine ${CATCH_MIN_GROWTH / 7} Wochen ` +
+        'Wachstum – nicht eingeplant. Lohnt sich vor allem vor Sommerungen (Mais, Rüben, Sommergetreide, Leguminosen).');
+      return null;
+    }
+    const [lm, ld] = CATCH_LATEST_SOW[cc];
+    const m = U.month(sowStart);
+    if (m >= 7 && sowStart > U.date(U.year(sowStart), lm, ld)) {
+      warnings.push(`Zwischenfrucht „${name}“: Saat erst ab ${U.ddmm(sowStart)} – nach dem ${String(ld).padStart(2, '0')}.${String(lm).padStart(2, '0')}. ` +
+        'bildet sie meist wenig Masse und nimmt wenig Stickstoff auf. Frühe Räumung der Vorfrucht anstreben.');
+    }
+    /* Abfrieren nur, wenn zwischen Saat und Beenden ein Winter liegt (ab Mitte Dezember). */
+    const noFrost = cc === 'frost' && (m < 7 || endStart < U.date(U.year(sowStart), 12, 15));
+    if (noFrost) warnings.push(`Zwischenfrucht „${name}“: friert vor der Aussaat von ${target.title} nicht sicher ab – mechanisch beenden.`);
+    return { checkStart: now, sowStart, sowEnd, endStart, endFinish, noFrost };
+  }
+
+  /* Arbeitsschritte der Zwischenfrucht. Gibt die ID des letzten Schritts zurück. */
+  function catchCropTasks(add, cc, w, target, mode, last) {
+    const legumeTarget = target.family === 'legume';
+    const species = {
+      frost: 'Abfrierende Arten wie Senf, Phacelia, Ölrettich, Ramtillkraut oder Alexandrinerklee. ',
+      hardy: 'Winterharte Arten wie Grünroggen, Winterrübsen, Welsches Weidelgras oder Wickroggen. ',
+      legume: 'Mischung z. B. aus Wicken, Erbsen, Klee, Ackerbohnen – mit Nichtleguminosen-Partner für bessere N-Aufnahme. ',
+    }[cc] || '';
+    let caution = '';
+    if (target.family === 'brassica') caution += 'Vor Raps/Kohl keine Kreuzblütler (Senf, Ölrettich, Rübsen). ';
+    if (target.group === 'root' && target.family === 'amaranth') caution += 'Vor Rüben nur nematodenresistente Senf-/Ölrettichsorten. ';
+    if (legumeTarget && cc !== 'undersow') caution += 'Vor Leguminosen keine Leguminosen in der Mischung (Fruchtfolgekrankheiten). ';
+    let ref;
+    if (cc === 'undersow') {
+      add('ccCheck', 'advisory', 'Untersaat nach der Ernte prüfen',
+        'Untersaat aus der Vorfrucht erhalten: Stroh abfahren oder gut verteilen, Fahrspuren schonen, Lücken bei Bedarf nachsäen.',
+        w.checkStart, w.checkStart + 7, last, true);
+      ref = 'ccCheck';
+    } else {
+      add('ccSow', 'coverSow', `Zwischenfrucht säen: ${CATCH_CROPS[cc]}`,
+        species + caution + (mode === 'direct' ? 'Direkt in die Stoppel säen.' : 'Saat möglichst direkt nach der Stoppelbearbeitung, solange Feuchte vorhanden ist.'),
+        w.sowStart, w.sowEnd, last);
+      ref = 'ccSow';
+    }
+    const end = {
+      frost: w.noFrost
+        ? ['Zwischenfrucht mechanisch beenden', 'Friert vor der Saat nicht ab: mulchen und flach einarbeiten; nur bei tragfähigem Boden.']
+        : ['Abgefrorene Zwischenfrucht mulchen / einarbeiten', 'Nur falls Reste die Saat stören; auf Hanglagen als Mulchauflage liegen lassen und in Mulchsaat bestellen.'],
+      hardy: ['Winterharte Zwischenfrucht beenden', 'Mulchen und einarbeiten (oder mit Messerwalze bei Frost); früh genug für Rotte und Wasserhaushalt. Freiwerdenden Stickstoff anrechnen.'],
+      legume: ['Leguminosen-Zwischenfrucht mulchen und einarbeiten', 'Gebundener Stickstoff wird nach der Einarbeitung frei: in der Düngebedarfsermittlung der Hauptkultur anrechnen.'],
+      undersow: ['Untersaat beenden (mulchen / umbrechen)', 'Flach mulchen und einarbeiten bzw. umbrechen; Narbe gut zerkleinern, damit das Saatbett gelingt. Freiwerdenden Stickstoff anrechnen.'],
+    }[cc];
+    add('ccEnd', 'mulch', end[0], end[1], w.endStart, w.endFinish, ref, cc === 'frost' && !w.noFrost);
+    return 'ccEnd';
+  }
+
+  /* Kurze Hinweise zur Zwischenfrucht für die Empfehlung (Erosionsschutz, Stickstoff). */
+  function catchCropHints(cc, site, target) {
+    cc = catchCropOf(cc);
+    if (cc === 'none') return [];
+    const out = [];
+    const slope = !!(site && U.truthy(site.erosion));
+    const cover = {
+      frost: 'Abgefrorene Reste bleiben als Mulchdecke liegen – erst kurz vor der Saat bearbeiten.',
+      hardy: 'Durchgehende Bodenbedeckung bis zum Frühjahr – bester Schutz über Winter.',
+      legume: 'Bodenbedeckung über Herbst und Winter; Reste als Mulchauflage nutzen.',
+      undersow: 'Der Boden bleibt nach der Ernte ohne Lücke bedeckt.',
+    }[cc];
+    out.push(slope
+      ? `Erosionsschutz (Hanglage): ${cover} Hauptkultur möglichst in Mulchsaat und quer zum Hang bestellen.`
+      : `Erosionsschutz: ${cover} Besonders wichtig bei Hanglage (unter Standort markieren).`);
+    out.push({
+      frost: 'Stickstoff: nimmt Rest-N nach der Ernte auf und mindert die Auswaschung über Winter; nach dem Abfrieren wird ein Teil im Frühjahr wieder verfügbar – in der Düngebedarfsermittlung anrechnen.',
+      hardy: 'Stickstoff: hält Rest-N bis ins Frühjahr fest (geringstes Auswaschungsrisiko); freigesetzt wird er erst nach dem Beenden – rechtzeitig beenden, sonst droht eine N-Sperre.',
+      legume: 'Stickstoff: Leguminosen binden Luftstickstoff (grob 30–80 kg N/ha je nach Entwicklung), der der Hauptkultur nach der Einarbeitung zugutekommt – anrechnen. Rest-N nehmen sie schwächer auf als Nichtleguminosen.',
+      undersow: 'Stickstoff: Die etablierte Untersaat nimmt Rest-N sofort nach der Ernte auf; mit Klee-Anteil zusätzlich N-Bindung – anrechnen.',
+    }[cc]);
+    if (target && cc === 'legume' && target.family === 'legume') {
+      out.push(`Leguminosen-Mischung vor ${target.title}: Leguminosenmüdigkeit und Fußkrankheiten möglich – besser leguminosenfreie Mischung.`);
+    }
+    return out;
+  }
+
   /* Liefert [Aufgaben, Warnungen] für den Anbau von `target` ab `now`. */
-  function build(previous, target, opt, now, first, soil) {
+  function build(previous, target, opt, now, first, soil, catchCrop) {
     const tasks = [], warnings = [];
+    let cc = catchCropOf(catchCrop);
     const work = opt.work_days, buffer = 2, flushWait = 7;
     const perennial = target.group === 'grass';
     if (!target.harvest.length || (!perennial && !target.sow.length)) return [tasks, ['Für diese Kultur fehlen Saat-/Erntefenster.']];
@@ -135,6 +244,15 @@
     const [harvest, harvestEnd] = hwin;
     const nutrient = (tid, kind, label, detail, start, finish, after) => add(tid, kind, label, detail, start, finish, after === undefined ? null : after, true);
 
+    if (cc !== 'none' && (perennial || target.group === 'cover')) {
+      warnings.push(perennial ? 'Zwischenfrucht entfällt: Bestandspflege eines mehrjährigen Bestands.'
+        : 'Zwischenfrucht entfällt: Die Kultur ist selbst eine Zwischenfrucht.');
+      cc = 'none';
+    }
+    const stubbleWork = mode !== 'direct' && preGroup !== 'root';
+    const ccPlan = cc === 'none' ? null : catchCropWindows(cc, target, mode, now, sow, work, buffer, stoneWork, residue, stubbleWork ? stubbleStart : null, warnings);
+    if (!ccPlan) cc = 'none';
+
     if (perennial) {
       warnings.push('Bestandspflege: vorhandener Bestand. Neuanlage/Umbruch separat planen.');
       const cut = nextWindow(target.harvest, now + 14);
@@ -155,21 +273,26 @@
       add('residue', 'mulch', 'Erntereste zerkleinern', 'Maisstoppeln tief zerkleinern; Hygiene und gleichmäßige Verteilung.', now, now + work);
       last = 'residue';
     }
-    if (mode !== 'direct' && preGroup !== 'root') {
+    if (stubbleWork && cc === 'undersow') {
+      warnings.push('Untersaat: keine Stoppelbearbeitung, damit der Bestand der Untersaat erhalten bleibt.');
+    } else if (stubbleWork) {
       add('stubble', 'shallow', 'Flache Stoppelbearbeitung', 'Scheibenegge / Flachgrubber, ca. 3–7 cm. Nach Raps besonders flach; Stroh gleichmäßig verteilen.', stubbleStart, stubbleStart + work, last);
       last = 'stubble';
-      const t = add('flush', 'cultivate', 'Ausfallaufwuchs beseitigen', 'Erst nach Auflaufen: ganzflächig schneidender Grubber. Wartezeit und Bodenfeuchte beachten.', flushStart, flushStart + work, last);
-      t.wait = flushWait;
-      last = 'flush';
-      if (mode === 'reduced') {
-        find(tasks, 'stubble').optional = true;
-        t.optional = true;
+      if (mode === 'reduced') find(tasks, 'stubble').optional = true;
+      /* Mit Zwischenfrucht unterdrückt deren Bestand den Ausfallaufwuchs; die Stoppelbearbeitung dient als Saatvorbereitung. */
+      if (cc === 'none') {
+        const t = add('flush', 'cultivate', 'Ausfallaufwuchs beseitigen', 'Erst nach Auflaufen: ganzflächig schneidender Grubber. Wartezeit und Bodenfeuchte beachten.', flushStart, flushStart + work, last);
+        t.wait = flushWait;
+        last = 'flush';
+        if (mode === 'reduced') t.optional = true;
       }
     } else if (mode === 'direct') {
       warnings.push('Direktsaat: Aufwuchs und Strohverteilung kontrollieren; geeignete Direktsaatmaschine verwenden.');
     }
 
-    if (sow - now > 60 && U.truthy(opt.cover)) {
+    if (ccPlan) {
+      last = catchCropTasks(add, cc, ccPlan, target, mode, last);
+    } else if (sow - now > 60 && U.truthy(opt.cover)) {
       const c = add('coverSow', 'coverSow', 'Zwischenfrucht säen', 'Nur geeignete Art: vor Raps keine Kreuzblütler; vor Rüben nur nematodenresistente Senf-/Ölrettichsorten. Saatfenster selbst prüfen.', now + 14, now + 25, last);
       c.optional = true;
       add('coverEnd', 'mulch', 'Zwischenfrucht beenden', 'Abfrieren oder mechanisch beenden; nicht auf nassem Boden fahren.', sow - 18, sow - 10, 'coverSow', true);
@@ -260,6 +383,7 @@
       history: cleanHistory(d.history),
       progress: U.isObj(d.progress) ? d.progress : {},
       machines: U.isObj(d.machines) ? d.machines : {},
+      catch_crop: catchCropOf(d.catch_crop),
       soil: null,
     };
   }
@@ -267,7 +391,7 @@
     const o = {};
     for (const k of OPTION_KEYS) o[k] = p.options[k];
     return { previous: p.previous, target: p.target, start: U.iso(p.start), options: o, rotation: p.rotation,
-      history: p.history, progress: p.progress, machines: p.machines };
+      history: p.history, progress: p.progress, machines: p.machines, catch_crop: catchCropOf(p.catch_crop) };
   }
 
   function applyProgress(tasks, progress) {
@@ -295,18 +419,18 @@
   const sowOf = tasks => { const s = find(tasks, 'sow'); return s ? s.start : null; };
 
   /* Wie build(), aber mit realistischem Anschluss an die Vorfrucht. Rückgabe: [Aufgaben, Warnungen, Start]. */
-  function buildNext(previous, target, opt, start, early, soil, first) {
+  function buildNext(previous, target, opt, start, early, soil, first, catchCrop) {
     early = early === undefined ? null : early;
-    const [tasks, warnings] = build(previous, target, opt, start, !!first, soil);
+    const [tasks, warnings] = build(previous, target, opt, start, !!first, soil, catchCrop);
     if (early === null || early >= start || target.group === 'grass') return [tasks, warnings, start];
     const sc = sowOf(tasks);
-    const [te, we] = build(previous, target, opt, early, !!first, soil);
+    const [te, we] = build(previous, target, opt, early, !!first, soil, catchCrop);
     const se = sowOf(te);
     if (sc === null || se === null || sc - se < SEASON_DAYS) return [tasks, warnings, start];
     const name = previous ? previous.title : 'die Vorfrucht';
     let day = start - 7;
     while (day > early) {
-      const [t2, w2] = build(previous, target, opt, day, !!first, soil);
+      const [t2, w2] = build(previous, target, opt, day, !!first, soil, catchCrop);
       const s2 = sowOf(t2);
       if (s2 !== null && s2 - se < SEASON_DAYS) {
         w2.unshift(`Enge Folge: nur möglich, wenn ${name} bis ca. ${U.ddmm(day - 1)} geräumt ist. ` +
@@ -341,7 +465,7 @@
       const name = names[i];
       const c = cropOf(name);
       if (!c) break;
-      const [tasks, warnings, used] = buildNext(previous, c, plan.options, start, early, plan.soil, i === 0);
+      const [tasks, warnings, used] = buildNext(previous, c, plan.options, start, early, plan.soil, i === 0, i === 0 ? plan.catch_crop : null);
       if (i === 0) applyProgress(tasks, plan.progress);
       const h = find(tasks, 'harvest');
       const year = U.year(h ? h.start : used);
@@ -399,7 +523,7 @@
   }
 
   FFK.planner = {
-    WORK_CHOICES, TILLAGE, CLASS_TXT, SEASON_DAYS, defaultOptions, optionsFrom, soilFresh, soilTasks, task, taskJson,
+    WORK_CHOICES, TILLAGE, CLASS_TXT, SEASON_DAYS, CATCH_CROPS, catchCropOf, catchCropHints, defaultOptions, optionsFrom, soilFresh, soilTasks, task, taskJson,
     sortTasks, makeAdd, nextWindow, find, build, cleanHistory, planFrom, planJson, applyProgress, history, buildNext,
     missedSeason, nextStarts, project, slotContext, suggest,
   };

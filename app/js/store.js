@@ -80,6 +80,21 @@
     return { fields: data.fields, farm: U.has(data, 'farm') ? data.farm : null, settings: U.truthy(data.settings) ? data.settings : {} };
   }
 
+  /* Alte Ankreuzoption „Zwischenfrucht einplanen“ (options.cover) in die Zwischenfrucht-Auswahl übernehmen:
+     als abfrierende Zwischenfrucht vor der Hauptkultur. Der Rechenkern versteht die alte Angabe weiterhin
+     (Abgleich mit der Python-Referenz), die Oberfläche bietet sie nicht mehr an. Gibt die Zahl der Schläge zurück. */
+  function migrateCover(data) {
+    let n = 0;
+    for (const f of (U.isObj(data) && Array.isArray(data.fields)) ? data.fields : []) {
+      const p = U.isObj(f) ? f.plan : null;
+      if ((f.kind || 'acker') !== 'acker' || !U.isObj(p) || !U.isObj(p.options) || !U.truthy(p.options.cover)) continue;
+      if (P.catchCropOf(p.catch_crop) === 'none') p.catch_crop = 'frost';
+      p.options.cover = false;
+      n++;
+    }
+    return n;
+  }
+
   class Store {
     constructor(data, onSave) {
       this.data = { fields: [], farm: null, settings: {} };
@@ -250,7 +265,16 @@
       plan.soil = this.latestSoil(f);
       let slot = Math.max(0, Math.min(3, U.pyInt(U.truthy(body.slot) ? body.slot : 0)));
       slot = Math.min(slot, plan.rotation.length + 1);
-      return A.recommend(plan, f.site, this.farmFlags(), U.truthy(f.red), slot, plan.soil);
+      const res = A.recommend(plan, f.site, this.farmFlags(), U.truthy(f.red), slot, plan.soil);
+      /* Zwischenfrucht steht zwischen Vorfrucht und Hauptkultur: Hinweise nur für Position 0. */
+      if (slot === 0 && plan.catch_crop !== 'none') {
+        const hints = P.catchCropHints(plan.catch_crop, res.site, CROPS[plan.target] || null);
+        const first = CROPS[plan.target] ? P.project(plan, [])[0] : null;
+        const planned = !!(first && P.find(first.tasks, 'ccEnd'));
+        if (first && !planned) hints.unshift(...first.warnings.filter(w => w.startsWith('Zwischenfrucht')));
+        res.catch_crop = { key: plan.catch_crop, title: P.CATCH_CROPS[plan.catch_crop], planned, hints };
+      }
+      return res;
     }
     latestSoil(f) { const s = f.soil || []; return s.length ? s[s.length - 1] : null; }
 
@@ -380,10 +404,10 @@
   function catalog() {
     return {
       crops: Object.values(CROPS).map(c => ({ name: c.name, title: c.title, group: U.has(GROUP_NAMES, c.group) ? GROUP_NAMES[c.group] : c.group })),
-      tillage: P.TILLAGE, work_choices: P.WORK_CHOICES.slice(), soil_types: SOIL_TYPES, classes: P.CLASS_TXT,
+      tillage: P.TILLAGE, catch_crops: P.CATCH_CROPS, work_choices: P.WORK_CHOICES.slice(), soil_types: SOIL_TYPES, classes: P.CLASS_TXT,
       grass_use: GR.USES, grass_product: GR.PRODUCTS, regions: R.info(),
     };
   }
 
-  FFK.store = { Store, catalog, cleanSample, cleanSettings, checkData, SOIL_TYPES, FARM_FLAGS, N_LIMIT };
+  FFK.store = { Store, catalog, migrateCover, cleanSample, cleanSettings, checkData, SOIL_TYPES, FARM_FLAGS, N_LIMIT };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
