@@ -161,6 +161,20 @@ test('Import übernimmt Ort/Gemarkung in die Schlagliste', async () => {
   assert.ok(!('place' in list.find(f => f.name === 'B')));
 });
 
+test('Ort/Gemarkung von Hand setzen, ändern und löschen', async () => {
+  const st = new FFK.store.Store(null), api = FFK.api.create(st, {});
+  const geom = { type: 'Polygon', coordinates: [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207]]] };
+  const { id } = (await api.request('POST', '/api/fields', { name: 'Hang', geometry: geom })).body;
+  const place = async () => (await api.request('GET', '/api/fields')).body[0].place;
+  assert.strictEqual(await place(), undefined);
+  await api.request('POST', '/api/fields/' + id, { name: 'Hang', place: '  Dodendorf ' });
+  assert.strictEqual(await place(), 'Dodendorf');
+  await api.request('POST', '/api/fields/' + id, { name: 'Hang am Wald' });
+  assert.strictEqual(await place(), 'Dodendorf', 'Umbenennen ohne place lässt den Ort stehen');
+  await api.request('POST', '/api/fields/' + id, { name: 'Hang am Wald', place: '' });
+  assert.ok(!('place' in st.data.fields[0]));
+});
+
 test('Beispielbetrieb lässt sich zu jedem Datum aufbauen und einspielen', async () => {
   const F2 = loadCore(true), U2 = F2.util;
   /* Bodenproben dürfen nicht in der Zukunft liegen: geprüft werden Stichtage bis heute. */

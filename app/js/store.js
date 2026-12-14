@@ -174,10 +174,15 @@
       this.save();
       return this.data.fields.length < before;
     }
-    renameField(fid, name, area) {
+    renameField(fid, name, area, place) {
       const f = this.field(fid);
       if (!f) return false;
       f.name = U.pyStr(name).slice(0, 80) || f.name;
+      /* Ort/Gemarkung: nur wenn mitgeschickt; leer löscht ihn. */
+      if (place !== undefined) {
+        const pl = place === null ? '' : U.pyStr(place).trim().slice(0, 80);
+        if (pl) f.place = pl; else delete f.place;
+      }
       if (area !== null && area !== undefined && area !== '') {
         const x = W.toFloat(area);
         if (x > 0 && x < 100000) f.area_ha = x;

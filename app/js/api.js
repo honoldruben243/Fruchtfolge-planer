@@ -83,7 +83,7 @@
         const x = store.setMachine(m[1], U.pyStr(U.has(b, 'task_id') ? b.task_id : ''), b);
         return x ? ok({ ok: true }) : { status: 400, body: { ok: false, error: 'Werte ungültig' } };
       }
-      if ((m = /^\/api\/fields\/([^/]+)$/.exec(p))) return r(store.renameField(m[1], U.has(b, 'name') ? b.name : '', b.area_ha));
+      if ((m = /^\/api\/fields\/([^/]+)$/.exec(p))) return r(store.renameField(m[1], U.has(b, 'name') ? b.name : '', b.area_ha, U.has(b, 'place') ? b.place : undefined));
       return notFound();
     }
 

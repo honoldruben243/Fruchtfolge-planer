@@ -256,7 +256,7 @@ async function loadDetail(full){
   const f=FIELDS.find(x=>x.id===SEL)||{};
   $('fName').textContent=d.name;
   const crop=d.cycles[0]?d.cycles[0].title:'noch kein Plan';
-  $('fMeta').textContent=`${num(d.area_ha,2)} ha · ${g?'Dauergrünland':'Acker'} · ${crop}${f.km!=null?' · '+num(f.km)+' km zur Hofstelle':''}`;
+  $('fMeta').textContent=`${f.place?f.place+' · ':''}${num(d.area_ha,2)} ha · ${g?'Dauergrünland':'Acker'} · ${crop}${f.km!=null?' · '+num(f.km)+' km zur Hofstelle':''}`;
   $('printHead').innerHTML=`<h2>${esc(d.name)}</h2><div>${esc($('fMeta').textContent)} · Stand ${new Date().toLocaleDateString('de-DE')}</div>`;
   const subs=g?[['plan','Jahresplan'],['soil','Boden']]:[['plan','Plan & Arbeiten'],['rec','Empfehlung'],['soil','Boden']];
   if(!subs.some(s=>s[0]===SUB))SUB='plan';
@@ -270,8 +270,9 @@ function showSub(k){
   document.querySelectorAll('[data-sub]').forEach(e=>e.hidden=e.id!=='sub-'+k);
   if(k==='rec'&&recSiteFilled()&&!$('recOut').dataset.done)runRecommend();
 }
-$('renBtn').onclick=async()=>{const v=await dialog({title:'Schlag umbenennen',fields:[{id:'n',label:'Name',value:DETAIL.name,required:true}],ok:'Speichern'});if(!v)return;
-  try{await post('/api/fields/'+SEL,{name:v.n});saved();await refresh(false);await loadDetail(false)}catch(e){fail(e)}};
+$('renBtn').onclick=async()=>{const f=FIELDS.find(x=>x.id===SEL)||{};
+  const v=await dialog({title:'Name und Ort',fields:[{id:'n',label:'Name',value:DETAIL.name,required:true},{id:'p',label:'Ort/Gemarkung (optional)',value:f.place||'',placeholder:'z. B. Altenweddingen'}],ok:'Speichern'});if(!v)return;
+  try{await post('/api/fields/'+SEL,{name:v.n,place:v.p});saved();await refresh(false);await loadDetail(false)}catch(e){fail(e)}};
 $('delBtn').onclick=async()=>{if(!await confirmDlg('Schlag löschen?',`„${esc(DETAIL.name)}“ mit Plan und Bodenproben wird gelöscht. Die automatische Sicherung von heute (Betrieb → Datensicherung) enthält ihn noch.`,'Löschen',true))return;
   try{await api('/api/fields/'+SEL,{method:'DELETE'});toast('Schlag gelöscht');$('backBtn').click();await refresh(false)}catch(e){fail(e)}};
 $('geomBtn').onclick=startEdit;
