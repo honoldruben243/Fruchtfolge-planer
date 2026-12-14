@@ -324,6 +324,7 @@ async function loadDetail(full){
   $('fName').textContent=d.name;
   const crop=d.cycles[0]?d.cycles[0].title:'noch kein Plan';
   $('fMeta').textContent=`${f.place?f.place+' · ':''}${num(d.area_ha,2)} ha · ${g?'Dauergrünland':'Acker'} · ${crop}${f.km!=null?' · '+num(f.km)+' km zur Hofstelle':''}`;
+  renderQuick(d,g);
   $('printHead').innerHTML=`<h2>${esc(d.name)}</h2><div>${esc($('fMeta').textContent)} · Stand ${new Date().toLocaleDateString('de-DE')}</div>`;
   const subs=g?[['plan','Jahresplan'],['soil','Boden']]:[['plan','Plan & Arbeiten'],['rec','Empfehlung'],['soil','Boden']];
   if(!subs.some(s=>s[0]===SUB))SUB='plan';
@@ -331,6 +332,14 @@ async function loadDetail(full){
   $('subTabs').querySelectorAll('button').forEach(b=>b.onclick=()=>showSub(b.dataset.s));
   if(full){renderPlan();renderSoil();if(g)$('sub-rec').innerHTML='';else renderRec()}else{renderCycles();renderSoilList();if(!g)updateSlots()}
   showSub(SUB);
+}
+/* Kompakte Übersicht (nur auf schmalen Bildschirmen sichtbar, per CSS). */
+function renderQuick(d,g){
+  const t=nextTask(d),late=t&&t.finish<today(),prev=!g&&d.plan&&d.plan.previous;
+  const cell=(k,v)=>`<div class="q"><span>${k}</span><b>${v}</b></div>`;
+  $('fQuick').innerHTML=cell('Kultur',esc(d.cycles[0]?d.cycles[0].title:'noch kein Plan'))+cell('Vorfrucht',prev?esc(cropTitle(prev)):'–')+cell('Fläche',num(d.area_ha,2)+' ha')
+    +`<button type="button" class="q qn${late?' late':''}" id="qNext"${t?'':' disabled'}><span>Nächste Arbeit</span><b>${t?esc(t.label):'keine offen'}</b>${t?`<small>${late?'überfällig seit '+fmt(t.finish):fmt(t.start)+' bis '+fmt(t.finish)}</small>`:''}</button>`;
+  $('qNext').onclick=()=>{showSub('plan');const r=document.querySelector('#cycles tr.next,#cycles tr.late');if(r)r.scrollIntoView({behavior:'smooth',block:'center'})};
 }
 function showSub(k){
   SUB=k;document.querySelectorAll('#subTabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===k));
