@@ -554,9 +554,12 @@ function renderCycles(){
   box.querySelectorAll('[data-mach]').forEach(e=>e.onclick=async()=>{
     const t=d.cycles[0].tasks.find(x=>x.id===e.dataset.mach),m=t.machine||{};
     const v=await dialog({title:'Maschine: '+t.label,text:'Stunden = Fläche ÷ (Breite × Geschwindigkeit ÷ 10 × Wirkungsgrad).',
-      fields:[{id:'w',label:'Arbeitsbreite (m)',value:deNum(m.width),type:'number'},{id:'s',label:'Geschwindigkeit (km/h)',value:deNum(m.speed),type:'number'},{id:'f',label:'Wirkungsgrad (%)',value:deNum(m.efficiency),type:'number'}],ok:'Speichern'});
+      fields:[{id:'w',label:'Arbeitsbreite (m)',value:deNum(m.width),type:'number'},{id:'s',label:'Geschwindigkeit (km/h)',value:deNum(m.speed),type:'number'},{id:'f',label:'Wirkungsgrad (%)',value:deNum(m.efficiency),type:'number'},
+        ...(FFK.workload.groupOf(t.kind)?[{id:'farm',label:'Für alle Schläge verwenden (Maschine des Betriebs)',type:'checkbox'}]:[])],ok:'Speichern'});
     if(!v)return;const p=x=>FFK.util.parseDe(x);
-    try{await post(`/api/fields/${SEL}/machine`,{task_id:t.id,width:p(v.w),speed:p(v.s),efficiency:p(v.f)});saved();await loadDetail(false)}catch(err){fail(new Error('Werte ungültig (Breite/Geschwindigkeit 0,1–100, Wirkungsgrad 1–100)'))}
+    try{await post(`/api/fields/${SEL}/machine`,{task_id:t.id,kind:t.kind,farm:!!v.farm,width:p(v.w),speed:p(v.s),efficiency:p(v.f)});saved();
+      if(v.farm){SET=await api('/api/settings');fillSettings()}
+      await loadDetail(false)}catch(err){fail(new Error('Werte ungültig (Breite/Geschwindigkeit 0,1–100, Wirkungsgrad 1–100)'))}
   });
 }
 async function mark(b){try{await post(`/api/fields/${SEL}/task`,b);saved();await loadDetail(false)}catch(e){fail(e)}}
@@ -578,7 +581,7 @@ async function closeSeason(){
   }else{
     const harvest=c.tasks.find(t=>t.id==='harvest');
     const rot=(d.plan&&d.plan.rotation)||[],crop=FFK.crops.crop(c.crop);
-    const v=await dialog({title:'Anbaujahr abschließen',text:`<b>${esc(c.title)}</b> wird zur Vorfrucht und kommt in die Anbauhistorie. Der Arbeitsplan beginnt neu. Vorher wird eine Sicherung angelegt.`,
+    const v=await dialog({title:'Anbaujahr abschließen',text:`${harvest&&!harvest.done?'<b>Die Ernte ist noch nicht abgehakt.</b><br>':''}<b>${esc(c.title)}</b> wird zur Vorfrucht und kommt in die Anbauhistorie. Der Arbeitsplan beginnt neu. Vorher wird eine Sicherung angelegt.`,
       fields:[{id:'date',label:'Geerntet bzw. abgeschlossen am',type:'date',value:(harvest&&harvest.done_at)||today(),required:true},
         {id:'next',label:'Nächste Kultur',type:'select',options:[['','– bitte wählen –'],...cropOptions(false)],value:rot[0]||(crop&&crop.group==='grass'?c.crop:''),required:true}],ok:'Abschließen'});
     if(!v)return;body={date:v.date,next:v.next};
@@ -753,7 +756,32 @@ function fillSettings(){
   $('land').value=SET.land||'';$('shS').value=dm(SET.shift_start);$('shE').value=dm(SET.shift_end);$('rdS').value=dm(SET.red_start);$('rdE').value=dm(SET.red_end);
   $('animOn').checked=SET.animals_enabled;ANIMALS=SET.animals.map(a=>({...a,count:deNum(a.count),n_per_animal:deNum(a.n_per_animal)}));
   for(const [id,k] of Object.entries(FARM_FLAGS))$(id).checked=!!SET[k];
-  renderLand();renderAnimals();renderHerd();
+  renderLand();renderAnimals();renderHerd();renderPark();
+}
+/* Maschinen des Betriebs: eine Zeile je Gerät, leer = Richtwert. */
+function renderPark(){
+  const W=FFK.workload,park=SET.machines||{};
+  $('parkTbl').innerHTML='<tr><th>Gerät</th><th>Breite m</th><th>km/h</th><th>Wirkg. %</th></tr>'+W.PARK.map(([title,kinds],i)=>{
+    const v=park[kinds[0]],d=W.DEFAULTS[kinds[0]];
+    const cell=(k,n,label)=>`<td><input data-pk="${i}" data-pv="${k}" inputmode="decimal" value="${v?esc(deNum(v[k])):''}" placeholder="${esc(deNum(d[n]))}" aria-label="${esc(title+': '+label)}"></td>`;
+    return `<tr><td>${esc(title)}</td>${cell('width',0,'Breite in Metern')}${cell('speed',1,'Geschwindigkeit')}${cell('efficiency',2,'Wirkungsgrad')}</tr>`}).join('');
+  const n=W.PARK.filter(([,k])=>park[k[0]]).length;
+  $('parkSum').textContent=n?(n===1?'1 eigenes Gerät eingetragen':`${n} eigene Geräte eingetragen`):'Geräte eintragen';
+  $('parkTbl').querySelectorAll('input').forEach(e=>e.onchange=()=>savePark(+e.dataset.pk));
+}
+async function savePark(i){
+  const W=FFK.workload,[title,kinds]=W.PARK[i],d=W.DEFAULTS[kinds[0]];
+  const inputs=['width','speed','efficiency'].map(k=>$('parkTbl').querySelector(`[data-pk="${i}"][data-pv="${k}"]`));
+  const park={...(SET.machines||{})};
+  if(inputs.every(e=>!e.value.trim()))for(const k of kinds)delete park[k];
+  else{
+    const [width,speed,efficiency]=inputs.map((e,n)=>e.value.trim()?FFK.util.parseDe(e.value):d[n]);
+    if(!W.valid({width,speed,efficiency})){fail(new Error(`${title}: Werte ungültig (Breite/Geschwindigkeit 0,1–100, Wirkungsgrad 1–100). Nicht gespeichert.`));return}
+    for(const k of kinds)park[k]={width,speed,efficiency};
+  }
+  try{SET=await post('/api/settings',{machines:park});saved();
+    const n=W.PARK.filter(([,k])=>(SET.machines||{})[k[0]]).length;$('parkSum').textContent=n?(n===1?'1 eigenes Gerät eingetragen':`${n} eigene Geräte eingetragen`):'Geräte eintragen';
+    if(SEL)await loadDetail(false)}catch(e){fail(e)}
 }
 async function saveSettings(){
   const flags=Object.fromEntries(Object.entries(FARM_FLAGS).map(([id,k])=>[k,$(id).checked]));
@@ -864,8 +892,35 @@ function updateFileBanner(){
   else{b.innerHTML=`<span>„${esc(st.name)}“ wurde an anderer Stelle geändert und wird gerade nicht beschrieben.</span><button class="pri" id="bannerResolve">Abgleichen</button>`;$('bannerResolve').onclick=()=>{stopModes();showConflict()}}
 }
 
-/* ---------- Arbeitszeit ---------- */
+/* ---------- Arbeit: anstehende Arbeiten ---------- */
+let AG_UNDO=null;
+async function loadAgenda(){
+  const days=+$('agDays').value||14;
+  const a=await api('/api/agenda?days='+days);
+  const row=(x,i)=>`<div class="ag">${x.forecast?'<span class="agbox"></span>':`<input type="checkbox" data-ag="${i}" title="erledigt" aria-label="${esc(x.label+' – '+x.name)} erledigt">`}
+    <div><b>${esc(x.label)}</b>${x.optional?'<span class="opt">bei Bedarf</span>':''}${x.forecast?'<span class="opt">Vorschau</span>':''}
+      <div class="mut"><button class="link" data-open="${esc(x.field)}">${esc(x.name)}</button> · ${esc(x.crop)} · ${fmt(x.start)} bis ${fmt(x.finish)}${x.hours!=null?' · '+num(x.hours)+' h':''}</div>
+      ${x.note?`<div class="note">⚠ ${esc(x.note)}</div>`:''}</div></div>`;
+  const late=a.items.map((x,i)=>x.overdue?row(x,i):'').join(''),soon=a.items.map((x,i)=>x.overdue?'':row(x,i)).join('');
+  const h=a.items.reduce((s,x)=>s+(x.hours||0),0);
+  $('agenda').innerHTML=(AG_UNDO?`<div class="info">Erledigt: ${esc(AG_UNDO.label)} (${esc(AG_UNDO.name)}) <button class="link" id="agUndo">rückgängig</button></div>`:'')+
+    (a.close.length?`<div class="info">Geerntet? Anbaujahr abschließen: ${a.close.map(c=>`<button class="link" data-open="${esc(c.field)}">${esc(c.name)}</button>`).join(', ')}</div>`:'')+
+    (late?`<h4 class="agh late">Überfällig</h4>${late}`:'')+
+    (soon?`<h4 class="agh">In den nächsten ${days} Tagen</h4>${soon}`:'')+
+    (a.items.length?`<div class="mut" style="margin-top:6px">${a.items.length} Arbeiten · ca. ${num(h)} Maschinenstunden</div>`
+      :`<div class="mut" style="margin-top:8px">${FIELDS.some(f=>f.target)?`In den nächsten ${days} Tagen steht nichts an.`:'Noch kein Arbeitsplan. Wähle bei einem Schlag Vorfrucht und Kultur.'}</div>`);
+  $('agenda').querySelectorAll('[data-open]').forEach(e=>e.onclick=()=>select(e.dataset.open,'plan'));
+  $('agenda').querySelectorAll('[data-ag]').forEach(e=>e.onchange=async()=>{
+    const x=a.items[+e.dataset.ag];e.disabled=true;
+    try{await post(`/api/fields/${x.field}/task`,{task_id:x.task_id,done:true});AG_UNDO=x;saved();await loadWork()}catch(err){fail(err)}});
+  if($('agUndo'))$('agUndo').onclick=async()=>{
+    try{await post(`/api/fields/${AG_UNDO.field}/task`,{task_id:AG_UNDO.task_id,done:false});AG_UNDO=null;saved();await loadWork()}catch(e){fail(e)}};
+}
+$('agDays').onchange=()=>loadAgenda().catch(fail);
+
+/* ---------- Arbeit: Maschinenstunden ---------- */
 async function loadWork(){
+  loadAgenda().catch(fail);
   const y=+$('year').value||new Date().getFullYear();
   try{const w=await api('/api/workload?year='+y);const vals=Object.values(w.months),max=Math.max(1,...vals),tot=vals.reduce((a,b)=>a+b,0);
     $('work').innerHTML=`<table>${MONTHS.map((m,i)=>{const v=w.months[i+1];return `<tr><td style="width:40px">${m}</td><td style="width:70px" class="num">${num(v)} h</td><td><div class="bar" style="width:${v/max*100}%"></div></td></tr>`}).join('')}

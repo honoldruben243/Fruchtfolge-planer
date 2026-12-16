@@ -66,6 +66,17 @@ Die Liste „Erste Schritte“ im Planer führt durch die Einrichtung:
    nennt er die Gründe dafür, die Nachteile an diesem Standort und die allgemeinen Nachteile.
 6. Unter **Boden** die Bodenprobe eintragen. Sie steuert die Kalk-, P-, K- und Mg-Arbeiten.
 
+## Durchs Jahr
+
+- **Was ansteht:** Der Reiter **Arbeit** zeigt die fälligen Arbeiten aller Schläge für die nächsten 7, 14 oder
+  30 Tage. Überfälliges steht oben, erledigte Arbeiten lassen sich dort abhaken.
+- **Maschinen:** Unter **Betrieb → Maschinen des Betriebs** einmal die eigenen Geräte eintragen. Sie gelten für
+  alle Schläge; ein Wert, der an einem Schlag eingetragen ist, hat Vorrang.
+- **Nach der Ernte:** Im Schlag **„Anbaujahr abschließen“** wählen. Die Kultur wird zur Vorfrucht und der nächste
+  Arbeitsplan beginnt.
+- **Kleegras, Luzerne, Gras:** Steht der Bestand schon, als Vorfrucht dieselbe Kultur wählen. Bei einer anderen
+  Vorfrucht plant der Planer die Aussaat mit.
+
 ## Deine Daten – bitte lesen
 
 - **Speicherort:** Die Daten liegen im Speicher des Browsers auf diesem PC. Sie verlassen den Rechner nicht.
@@ -77,7 +88,7 @@ Die Liste „Erste Schritte“ im Planer führt durch die Einrichtung:
   - Nach einem Neustart fragt der Browser einmal nach der Erlaubnis („Verbinden“).
 - **Sicherungen:** Der Planer legt täglich eine automatische Sicherung an und behält die letzten 14 Tage. Mit
   „Sicherung herunterladen“ lässt sich ein Stand jederzeit als Datei speichern und auf einem anderen PC
-  einspielen.
+  einspielen. Zusätzlich sichert der Planer vor dem Löschen eines Schlags und vor dem Jahresabschluss.
 - **Achtung:** „Browserdaten löschen“ mit *Cookies und Websitedaten* löscht auch die Planer-Daten im Browser.
   Datendatei und heruntergeladene Sicherungen sind davon nicht betroffen.
 

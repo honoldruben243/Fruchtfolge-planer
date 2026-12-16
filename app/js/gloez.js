@@ -22,7 +22,7 @@
   const TAIL = ' Es gibt Ausnahmen und Erleichterungen, u. a. für kleine Betriebe und für Öko-Betriebe.';
   const textFor = (title, n) => (n >= 3
     ? `GLÖZ 7 prüfen: ${title} steht im ${n}. Jahr in Folge auf diesem Schlag. Nach § 18 Abs. 1 GAPKondV müssen auf jeder Ackerfläche innerhalb von drei Jahren mindestens zwei verschiedene Hauptkulturen angebaut werden.`
-    : `GLÖZ 7 beachten: gleiche Hauptkultur wie im Vorjahr. Nach § 18 Abs. 2 GAPKondV muss sie auf mindestens 33 % des Ackerlands jährlich wechseln, oder vor dem erneuten Anbau steht eine Zwischenfrucht bis 31.12.`) + TAIL;
+    : `GLÖZ 7 beachten: gleiche Hauptkultur wie im Vorjahr. Nach § 18 Abs. 2 GAPKondV muss jährlich auf mindestens 33 % des Ackerlands die Hauptkultur wechseln oder vor ihrem erneuten Anbau eine Zwischenfrucht stehen (mindestens bis 31.12.).`) + TAIL;
 
   /* Je Zyklus der Fruchtfolge ein Hinweistext oder null. `cycles` kommt aus planner.project. */
   function notes(plan, cycles) {

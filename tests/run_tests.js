@@ -567,6 +567,46 @@ test('GLÖZ-7-Hinweis: nur bei nachweislich wiederholter Hauptkultur', () => {
   assert.match(st.detail(st.data.fields[0].id).cycles[0].gloez, /§ 18 Abs\. 2/);
 });
 
+test('Anstehende Arbeiten: Zeitfenster, Überfälliges, Vorschau, Abschließen', () => {
+  const today = U.date(2027, 3, 1);
+  const st = seasonStore({ previous: 'CANOLA', target: 'WHEAT', start: '2026-09-01', progress: {} });
+  const a = st.agenda(14, today);
+  assert.strictEqual(a.today, '2027-03-01');
+  const late = a.items.filter(x => x.overdue), soon = a.items.filter(x => !x.overdue);
+  assert.ok(late.some(x => x.task_id === 'sow'), 'nicht abgehakte Aussaat ist überfällig');
+  assert.ok(late.every(x => !x.optional && !x.forecast && x.finish < a.today));
+  assert.ok(soon.some(x => x.task_id === 'n1'), 'Düngung im März steht an');
+  assert.ok(soon.every(x => x.finish >= a.today && x.start <= '2027-03-15'));
+  assert.ok(a.items.findIndex(x => !x.overdue) === late.length, 'Überfälliges steht oben');
+  assert.strictEqual(a.close.length, 0);
+  const id = st.data.fields[0].id;
+  st.mark(id, 'sow', true);
+  assert.ok(!st.agenda(14, today).items.some(x => x.task_id === 'sow' && !x.forecast), 'Erledigtes verschwindet');
+  st.mark(id, 'harvest', true);
+  assert.strictEqual(st.agenda(14, today).close.length, 1);
+});
+
+test('Maschinen des Betriebs: gelten für alle Schläge, Wert am Schlag hat Vorrang', () => {
+  const plan = { previous: 'CANOLA', target: 'WHEAT', start: '2026-09-01' };
+  const st = new FFK.store.Store({ fields: [okField({ id: 'a', plan: { ...plan } }), okField({ id: 'b', plan: { ...plan } })] });
+  const sow = id => st.detail(id).cycles[0].tasks.find(t => t.id === 'sow');
+  const base = sow('a').hours;
+  st.setSettings({ machines: { sow: { width: '8', speed: 10, efficiency: 80 }, roll: { width: 0, speed: 1, efficiency: 1 }, quatsch: { width: 1, speed: 1, efficiency: 80 } } });
+  assert.deepStrictEqual(Object.keys(st.settings().machines), ['sow'], 'Unbrauchbares fällt weg');
+  assert.ok(Math.abs(sow('a').hours - base / 2) < 0.02 && sow('b').hours === sow('a').hours);
+  assert.ok(st.setMachine('a', 'sow', { width: 4, speed: 10, efficiency: 80 }));
+  assert.ok(sow('a').hours === base && sow('b').hours !== base, 'eigener Wert nur an diesem Schlag');
+  assert.ok(st.setMachine('a', 'sow', { width: 2, speed: 10, efficiency: 80, farm: true, kind: 'sow' }));
+  assert.strictEqual(sow('a').machine.width, 2);
+  assert.strictEqual(sow('b').machine.width, 2);
+  st.setMachine('a', 'n1', { width: 30, speed: 12, efficiency: 80, farm: true, kind: 'mineral' });
+  assert.deepStrictEqual(Object.keys(st.settings().machines).sort(), ['K', 'Mg', 'N', 'P', 'mineral', 'sow'], 'Düngerstreuer gilt für alle Dünger');
+  st.setSettings({ eco: true });
+  assert.ok(st.settings().machines.sow, 'andere Angaben lassen die Maschinen stehen');
+  st.setSettings({ machines: {} });
+  assert.ok(!st.settings().machines && sow('b').hours === base);
+});
+
 (async () => {
   let bad = 0;
   for (const [name, fn] of own) {

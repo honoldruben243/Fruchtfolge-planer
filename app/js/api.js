@@ -29,6 +29,9 @@
           const s = store.suggestion(m[1], Math.max(1, Math.min(3, U.pyInt(q.get('count') || '3'))));
           return s !== null ? ok({ rotation: s }) : notFound('Kein Plan');
         }
+        if (p === '/api/agenda') {
+          return ok(store.agenda(Math.max(1, Math.min(120, U.pyInt(q.get('days') || '14')))));
+        }
         if (p === '/api/workload') {
           const year = Math.max(1900, Math.min(2200, U.pyInt(q.get('year') || U.year(U.today()))));
           return ok(store.workload(year));

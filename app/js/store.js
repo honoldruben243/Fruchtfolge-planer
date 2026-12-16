@@ -63,6 +63,15 @@
     for (const k of FARM_FLAGS) out[k] = U.truthy(get(b, k, get(old, k, false)));
     out.animals_enabled = U.truthy(get(b, 'animals_enabled', get(old, 'animals_enabled', false)));
     out.animals = animals;
+    /* Maschinen des Betriebs je Arbeitsart; unbrauchbare Einträge fallen weg. */
+    const park = {}, machines = get(b, 'machines', get(old, 'machines', {}));
+    if (U.isObj(machines)) {
+      for (const kind of Object.keys(W.DEFAULTS)) {
+        const v = U.has(machines, kind) ? machines[kind] : null;
+        if (U.truthy(v) && W.valid(v)) park[kind] = { width: W.toFloat(v.width), speed: W.toFloat(v.speed), efficiency: W.toFloat(v.efficiency) };
+      }
+    }
+    if (Object.keys(park).length) out.machines = park;
     return out;
   }
 
@@ -387,6 +396,7 @@
       if (!U.truthy(f.plan)) return null;
       const plan = f.kind === 'gruenland' ? GR.grassFrom(f.plan) : P.planFrom(f.plan);
       plan.soil = this.latestSoil(f);
+      plan.park = cleanSettings({}, this.data.settings || {}).machines || {};
       return plan;
     }
     cyclesOf(f, plan) { return f.kind === 'gruenland' ? GR.projectGrass(plan) : P.project(plan); }
@@ -462,10 +472,51 @@
       if (!W.valid(v)) return false;
       const f = this.field(fid);
       if (!f || !U.truthy(f.plan)) return false;
+      const values = { width: W.toFloat(v.width), speed: W.toFloat(v.speed), efficiency: W.toFloat(v.efficiency) };
       if (!U.isObj(f.plan.machines)) f.plan.machines = {};
-      f.plan.machines[taskId] = { width: W.toFloat(v.width), speed: W.toFloat(v.speed), efficiency: W.toFloat(v.efficiency) };
+      /* „Für alle Schläge“: Wert gehört dann zum Betrieb, der eigene Wert an diesem Schlag entfällt. */
+      const group = U.truthy(v.farm) ? W.groupOf(U.pyStr(get(v, 'kind', ''))) : null;
+      if (group) {
+        const park = Object.assign({}, this.settings().machines);
+        for (const kind of group) park[kind] = values;
+        this.data.settings = cleanSettings({ machines: park }, this.data.settings || {});
+        delete f.plan.machines[taskId];
+      } else {
+        f.plan.machines[taskId] = values;
+      }
       this.save();
       return true;
+    }
+
+    /* --- Anstehende Arbeiten --- */
+    /* Offene Arbeiten aller Schläge, die überfällig sind oder in den nächsten `days` Tagen anstehen.
+       `close`: Schläge, deren Anbaujahr abgeschlossen werden kann. */
+    agenda(days, today) {
+      today = today === undefined ? U.today() : today;
+      const items = [], close = [];
+      for (const f of this.data.fields) {
+        const plan = this.planOf(f);
+        if (!plan) continue;
+        const grass = f.kind === 'gruenland';
+        this.annotated(f, plan).forEach(c => {
+          if (!c.forecast && (grass ? c.year < U.year(today) : c.tasks.some(t => t.id === 'harvest' && t.done))) close.push({ field: f.id, name: f.name });
+          for (const t of c.tasks) {
+            if (t.done || t.skipped || t.kind === 'advisory') continue;
+            /* Überfällig nur im laufenden Plan und nur für Arbeiten, die nicht bloß bei Bedarf anfallen. */
+            const overdue = !c.forecast && !t.optional && t.finish < today;
+            if (!overdue && !(t.start <= today + days && t.finish >= today)) continue;
+            const v = W.machineValues(plan, t);
+            items.push({ field: f.id, name: f.name, task_id: t.id, label: t.label, start: U.iso(t.start), finish: U.iso(t.finish),
+              overdue, forecast: c.forecast, optional: t.optional, crop: grass ? 'Dauergrünland' : CROPS[c.crop].title,
+              hours: v && f.area_ha ? U.round(W.hours(f.area_ha, v), 2) : null, note: t.note });
+          }
+        });
+      }
+      /* Überfälliges zuerst, dann nach Beginn; im Fenster Begonnenes zählt ab heute. */
+      const key = x => x.overdue ? x.finish : (x.start < U.iso(today) ? U.iso(today) : x.start);
+      items.sort((a, b) => (b.overdue ? 1 : 0) - (a.overdue ? 1 : 0) || key(a).localeCompare(key(b)) ||
+        a.finish.localeCompare(b.finish) || a.name.localeCompare(b.name, 'de', { numeric: true }));
+      return { days, today: U.iso(today), items, close };
     }
 
     /* --- Ausgabe --- */
