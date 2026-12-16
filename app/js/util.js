@@ -99,6 +99,17 @@
     if (!/^[+-]?\d+(_\d+)*$/.test(s)) throw new ValueError('keine ganze Zahl: ' + JSON.stringify(String(v)));
     return parseInt(s.replace(/_/g, ''), 10);
   };
+  /* Zahleneingabe aus einem deutschen Formular: Komma = Dezimalzeichen (Punkte davor sind Tausender), ohne Komma
+     gilt der Punkt als Dezimalpunkt („4.5“ = 4,5). `whole`: Feld für große ganze Zahlen, dann ist „1.200“ = 1200.
+     Rückgabe NaN, wenn die Eingabe keine Zahl ist. */
+  U.parseDe = function (v, whole) {
+    let s = String(v === null || v === undefined ? '' : v).replace(/\s/g, '');
+    if (s.includes(',') || (whole && /^[+-]?\d{1,3}(\.\d{3})+$/.test(s))) {
+      if (/,.*\./.test(s)) return NaN;
+      s = s.replace(/\./g, '').replace(',', '.');
+    }
+    return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN;
+  };
   /* Wie Python str(v). */
   U.pyStr = v => v === null || v === undefined ? 'None' : v === true ? 'True' : v === false ? 'False' : String(v);
   U.isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);

@@ -72,10 +72,76 @@
     return Array.from(a, x => x.toString(16).padStart(2, '0')).join('');
   }
 
+  /* --- Prüfung eines Datenbestands (Sicherung, Datendatei, Browser-Speicher) --- */
+  const isCoord = (lon, lat) => Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lon) <= 180 && Math.abs(lat) <= 90;
+  const isIso = v => { try { U.fromIso(v); return true; } catch (e) { return false; } };
+  function geometryOk(g) {
+    if (!U.isObj(g) || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) return false;
+    const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+    return Array.isArray(polys) && polys.length > 0 && polys.every(p => Array.isArray(p) && p.length > 0 &&
+      p.every(r => Array.isArray(r) && r.length >= 3 && r.every(c => Array.isArray(c) && isCoord(c[0], c[1]))));
+  }
+  function fieldProblem(f, ids) {
+    if (!U.isObj(f)) return 'kein Schlag';
+    if (typeof f.id !== 'string' || !/^[^/?#\s]+$/.test(f.id)) return 'Kennung fehlt oder ist ungültig';
+    if (ids.has(f.id)) return 'Kennung ist doppelt vergeben';
+    ids.add(f.id);
+    if (typeof f.name !== 'string') return 'Name fehlt';
+    if (!Number.isFinite(f.area_ha) || f.area_ha < 0) return 'Fläche ist keine Zahl';
+    if (!geometryOk(f.geometry)) return 'Umriss fehlt oder ist ungültig';
+    if (f.kind && f.kind !== 'acker' && f.kind !== 'gruenland') return 'unbekannte Nutzung';
+    if (f.plan && !U.isObj(f.plan)) return 'Plan ist ungültig';
+    if (f.site && !U.isObj(f.site)) return 'Standortangaben sind ungültig';
+    if (f.soil && !(Array.isArray(f.soil) && f.soil.every(s => U.isObj(s) && (!s.date || isIso(s.date))))) return 'Bodenproben sind ungültig';
+    /* Probeweise durchrechnen: was hier scheitert, würde später die Oberfläche anhalten. */
+    try {
+      const st = new Store({ fields: [JSON.parse(JSON.stringify(f))] });
+      st.overview();
+      st.detail(f.id);
+      st.workload(U.year(U.today()));
+    } catch (e) {
+      return 'Plan nicht lesbar' + (e instanceof VE ? ` (${e.message})` : '');
+    }
+    return null;
+  }
+  /* Liste der Probleme, leer = alles lesbar. `index` = Position des Schlags, `key` = betroffener Abschnitt. */
+  function inspect(data) {
+    if (!U.isObj(data) || !Array.isArray(data.fields)) return [{ index: null, reason: 'Keine gültige Sicherung des Fruchtfolge-Planers' }];
+    const out = [], ids = new Set();
+    data.fields.forEach((f, index) => {
+      const reason = fieldProblem(f, ids);
+      if (reason) out.push({ index, name: U.isObj(f) && typeof f.name === 'string' ? f.name : '', reason });
+    });
+    if (U.truthy(data.farm) && !(U.isObj(data.farm) && isCoord(data.farm.lon, data.farm.lat))) {
+      out.push({ index: null, key: 'farm', reason: 'Hofstelle ohne gültige Position' });
+    }
+    if (U.truthy(data.settings)) {
+      try {
+        if (!U.isObj(data.settings)) throw new VE('kein Objekt');
+        cleanSettings({}, data.settings);
+      } catch (e) {
+        out.push({ index: null, key: 'settings', reason: 'Betriebsangaben ungültig (' + e.message + ')' });
+      }
+    }
+    return out;
+  }
+  const problemText = p => p.index === null ? p.reason : `Schlag ${p.index + 1}${p.name ? ` „${p.name.slice(0, 40)}“` : ''}: ${p.reason}`;
+  /* Kopie ohne die fehlerhaften Schläge bzw. Abschnitte (für den Notfall-Start). */
+  function repair(data) {
+    const problems = inspect(data);
+    const bad = new Set(problems.filter(p => p.index !== null).map(p => p.index));
+    const out = Object.assign({}, data, { fields: data.fields.filter((_, i) => !bad.has(i)) });
+    if (problems.some(p => p.key === 'farm')) out.farm = null;
+    if (problems.some(p => p.key === 'settings')) out.settings = {};
+    return out;
+  }
+
   function checkData(data) {
-    if (!U.isObj(data) || !Array.isArray(data.fields)) throw new VE('Keine gültige Sicherung des Fruchtfolge-Planers');
-    for (const f of data.fields) {
-      if (!U.isObj(f) || !['id', 'name', 'area_ha', 'geometry'].every(k => U.has(f, k))) throw new VE('Sicherung enthält ungültige Schläge');
+    const problems = inspect(data);
+    if (problems.length) {
+      if (problems[0].index === null && !problems[0].key) throw new VE(problems[0].reason);
+      const more = problems.length - 1;
+      throw new VE(`Nicht eingespielt – ungültige Angaben. ${problemText(problems[0])}${more ? ` (weitere Probleme: ${more})` : ''}.`);
     }
     return { fields: data.fields, farm: U.has(data, 'farm') ? data.farm : null, settings: U.truthy(data.settings) ? data.settings : {} };
   }
@@ -109,6 +175,14 @@
       const clean = checkData(data);
       this.data = clean;
       this.save();
+      return clean.fields.length;
+    }
+
+    /* Stand aus der Datendatei übernehmen: Änderungszeitpunkt bleibt, es ist keine neue Änderung. */
+    adopt(data) {
+      const clean = checkData(data);
+      for (const k of ['lastModified', 'saved_at']) if (data[k]) clean[k] = data[k];
+      this.data = clean;
       return clean.fields.length;
     }
 
@@ -439,5 +513,5 @@
     };
   }
 
-  FFK.store = { Store, catalog, migrateCover, cleanSample, cleanSettings, checkData, SOIL_TYPES, FARM_FLAGS, N_LIMIT };
+  FFK.store = { Store, catalog, migrateCover, cleanSample, cleanSettings, checkData, inspect, repair, problemText, SOIL_TYPES, FARM_FLAGS, N_LIMIT };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

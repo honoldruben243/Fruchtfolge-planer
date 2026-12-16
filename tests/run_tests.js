@@ -431,6 +431,89 @@ test('Klima: ohne Open-Meteo nur statische Standorthinweise, kein Fehler', async
   assert.strictEqual((await api.request('POST', '/api/fields/gibtsnicht/climate', { climate: null })).status, 404);
 });
 
+/* ---------- Schutz vor Datenverlust und falschen Werten ---------- */
+const SQUARE = { type: 'Polygon', coordinates: [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207], [9.5, 50.2]]] };
+const okField = o => Object.assign({ id: 'a1', name: 'A', area_ha: 5, geometry: SQUARE, kind: 'acker', plan: null, soil: [] }, o || {});
+
+test('Zahleneingabe: Punkt und Komma als Dezimalzeichen, Tausenderpunkt nur bei ganzen Werten', () => {
+  for (const [v, whole, exp] of [['4.5', false, 4.5], ['4,5', false, 4.5], ['1.200,5', false, 1200.5], ['1.200', false, 1.2], ['1.200', true, 1200],
+    ['12.500', true, 12500], [' 3 ', false, 3], [24, false, 24]]) assert.strictEqual(U.parseDe(v, whole), exp, `${v} ${whole}`);
+  for (const bad of ['', 'abc', '1,2,3', '1,200.5', null]) assert.ok(Number.isNaN(U.parseDe(bad)), String(bad));
+});
+
+test('Sicherung prüfen: fehlerhafte Angaben werden abgewiesen, nichts wird übernommen', async () => {
+  const st = new FFK.store.Store({ fields: [okField({ name: 'Bleibt' })] }), api = FFK.api.create(st);
+  const cases = {
+    'Umriss fehlt': okField({ geometry: null }),
+    'Umriss kaputt': okField({ geometry: { type: 'Polygon', coordinates: [[['x', 1], [2, 3], [4, 5]]] } }),
+    'Fläche': okField({ area_ha: 'viel' }),
+    'Name': okField({ name: 12 }),
+    'Kennung': okField({ id: 'a/b' }),
+    'Startdatum': okField({ plan: { target: 'WHEAT', start: 'gestern' } }),
+    'Probedatum': okField({ soil: [{ date: '31.02.2026' }] }),
+    'Grünlandjahr': okField({ kind: 'gruenland', plan: { year: '"><img src=x>' } }),
+    'Erledigt-Datum': okField({ plan: { target: 'WHEAT', start: '2026-07-25', progress: { stubble: { done: true, done_at: 'x' } } } }),
+  };
+  for (const [what, field] of Object.entries(cases)) {
+    const r = await api.request('POST', '/api/restore', { fields: [field] });
+    assert.strictEqual(r.status, 400, what);
+    assert.ok(/Nicht eingespielt/.test(r.body.error), what + ': ' + r.body.error);
+  }
+  for (const bad of [{ fields: [okField(), okField()] }, { fields: [], farm: { name: 'Hof', lat: 'x', lon: 9 } }, { fields: [], settings: { land: 'XX' } }]) {
+    assert.strictEqual((await api.request('POST', '/api/restore', bad)).status, 400);
+  }
+  assert.strictEqual(st.data.fields[0].name, 'Bleibt', 'vorhandene Daten unverändert');
+});
+
+test('Sicherung prüfen: gültige und ältere Daten werden angenommen, Reparatur entfernt nur Fehlerhaftes', () => {
+  const S = FFK.store;
+  assert.deepStrictEqual(norm(S.inspect(FFK.demo.build(U.date(2026, 12, 16)))), []);
+  assert.deepStrictEqual(norm(S.inspect({ fields: [{ id: 'x', name: 'alt', area_ha: 2, geometry: SQUARE }] })), [], 'ohne kind/plan/soil');
+  const data = { fields: [okField(), okField({ id: 'b', name: 'kaputt', geometry: null }), okField({ id: 'c' })], farm: { lat: null }, settings: { land: 'ST' } };
+  assert.strictEqual(S.inspect(data).length, 2);
+  const fixed = S.repair(data);
+  assert.deepStrictEqual(fixed.fields.map(f => f.id).join(), 'a1,c');
+  assert.strictEqual(fixed.farm, null);
+  assert.deepStrictEqual(norm(S.inspect(fixed)), []);
+  assert.strictEqual(data.fields.length, 3, 'Original bleibt');
+});
+
+test('Datendatei übernehmen: Änderungszeitpunkt bleibt erhalten', () => {
+  const st = new FFK.store.Store(null);
+  st.adopt({ fields: [okField()], lastModified: '2026-05-01T00:00:00.000Z', saved_at: '2026-05-01T00:00:00.000Z' });
+  assert.strictEqual(st.data.lastModified, '2026-05-01T00:00:00.000Z');
+  assert.throws(() => st.adopt({ fields: [okField({ geometry: null })] }));
+  assert.strictEqual(st.data.fields.length, 1);
+});
+
+function loadPersist(extra) {
+  const ctx = Object.assign({ console: { error() {}, log() {} }, Math, Date, JSON, setTimeout }, extra || {});
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  for (const f of ['util.js', 'persist.js']) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf8'), ctx, { filename: f });
+  return ctx.FFK.persist;
+}
+
+test('Datendatei: wann geschrieben, geladen oder nachgefragt wird', () => {
+  const d = loadPersist().syncDecision, t1 = '2026-01-01T00:00:00.000Z', t2 = '2026-02-01T00:00:00.000Z', t3 = '2026-03-01T00:00:00.000Z';
+  assert.strictEqual(d(t2, t2, t1), 'same');
+  assert.strictEqual(d(t1, t2, t1), 'write', 'nur im Browser geändert');
+  assert.strictEqual(d(t2, t1, t1), 'load', 'nur die Datei geändert (zweiter PC)');
+  assert.strictEqual(d(t2, t3, t1), 'conflict', 'beide geändert');
+  assert.strictEqual(d(t1, t2, t2), 'conflict', 'Datei durch älteren Stand ersetzt');
+  assert.strictEqual(d(t1, t2, null), 'conflict', 'ohne Merker nicht raten');
+  assert.strictEqual(d(t2, t1, null), 'conflict');
+  assert.strictEqual(d(t1, null, null), 'load', 'neues Gerät');
+  assert.strictEqual(d(null, t1, t1), 'conflict', 'Datei ohne Zeitstempel');
+});
+
+test('Sicherungsnamen: nur bekannte Arten, lesbare Bezeichnung', () => {
+  const P = loadPersist();
+  assert.deepStrictEqual(norm(P.backupLabel('daten-2026-12-16.json')), { date: '16.12.2026', kind: 'täglich' });
+  assert.deepStrictEqual(norm(P.backupLabel('daten-2026-12-16-vor-loeschen-101112.json')), { date: '16.12.2026', kind: 'vor dem Löschen' });
+  assert.strictEqual(P.backupLabel('daten-2026-12-16-vor-irgendwas-101112.json').kind, '');
+});
+
 (async () => {
   let bad = 0;
   for (const [name, fn] of own) {

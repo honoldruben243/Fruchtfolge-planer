@@ -101,7 +101,7 @@ td.num{text-align:right;white-space:nowrap}td.dt{white-space:nowrap}
 /* Dialog und Meldungen */
 dialog{border:0;border-radius:12px;padding:0;max-width:min(460px,92vw);width:100%;background:var(--card);color:var(--ink);box-shadow:0 10px 40px rgba(0,0,0,.3)}
 dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{margin:4px 0 8px}
-.dlgbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.dlgbtns{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:14px}
 #toasts{position:fixed;right:16px;bottom:16px;z-index:2000;display:flex;flex-direction:column;gap:6px;pointer-events:none}
 .toast{background:#2b2e27;color:#fff;padding:9px 14px;border-radius:9px;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:360px;animation:tin .2s}
 .toast.err{background:var(--bad)}@keyframes tin{from{opacity:0;transform:translateY(8px)}}
@@ -202,7 +202,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
       </div>
       <div class="card" id="fileCard"><h3>Datendatei auf dem PC</h3><div class="mut" id="storeInfo" style="margin-bottom:6px"></div><div id="fileBox"></div></div>
       <div class="card"><h3>Datensicherung</h3>
-        <div class="mut">Der Planer legt im Browser täglich automatisch eine Sicherung an (die letzten 14 Tage). Eine heruntergeladene Sicherung kannst du auf einem anderen PC oder Browser wieder einspielen.</div>
+        <div class="mut">Der Planer legt im Browser täglich automatisch eine Sicherung an (die letzten 14 Tage), zusätzlich vor dem Löschen eines Schlags, vor dem Einspielen und vor dem Saisonwechsel. Eine heruntergeladene Sicherung kannst du auf einem anderen PC oder Browser wieder einspielen.</div>
         <div class="actions" style="margin-top:8px">
           <button type="button" class="pri" id="exportBtn">Sicherung herunterladen</button>
           <button id="restoreBtn" type="button">Sicherung einspielen …</button>
@@ -263,6 +263,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
 <script src="js/api.js"></script>
 <script src="js/demo.js"></script>
 <script src="js/persist.js"></script>
+<script src="js/rescue.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
