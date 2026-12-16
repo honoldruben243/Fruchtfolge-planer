@@ -66,6 +66,17 @@ Die Liste „Erste Schritte“ im Planer führt durch die Einrichtung:
    nennt er die Gründe dafür, die Nachteile an diesem Standort und die allgemeinen Nachteile.
 6. Unter **Boden** die Bodenprobe eintragen. Sie steuert die Kalk-, P-, K- und Mg-Arbeiten.
 
+## Durchs Jahr
+
+- **Was ansteht:** Der Reiter **Arbeit** zeigt die fälligen Arbeiten aller Schläge für die nächsten 7, 14 oder
+  30 Tage. Überfälliges steht oben, erledigte Arbeiten lassen sich dort abhaken.
+- **Maschinen:** Unter **Betrieb → Maschinen des Betriebs** einmal die eigenen Geräte eintragen. Sie gelten für
+  alle Schläge; ein Wert, der an einem Schlag eingetragen ist, hat Vorrang.
+- **Nach der Ernte:** Im Schlag **„Anbaujahr abschließen“** wählen. Die Kultur wird zur Vorfrucht und der nächste
+  Arbeitsplan beginnt.
+- **Kleegras, Luzerne, Gras:** Steht der Bestand schon, als Vorfrucht dieselbe Kultur wählen. Bei einer anderen
+  Vorfrucht plant der Planer die Aussaat mit.
+
 ## Deine Daten – bitte lesen
 
 - **Speicherort:** Die Daten liegen im Speicher des Browsers auf diesem PC. Sie verlassen den Rechner nicht.
@@ -77,7 +88,7 @@ Die Liste „Erste Schritte“ im Planer führt durch die Einrichtung:
   - Nach einem Neustart fragt der Browser einmal nach der Erlaubnis („Verbinden“).
 - **Sicherungen:** Der Planer legt täglich eine automatische Sicherung an und behält die letzten 14 Tage. Mit
   „Sicherung herunterladen“ lässt sich ein Stand jederzeit als Datei speichern und auf einem anderen PC
-  einspielen.
+  einspielen. Zusätzlich sichert der Planer vor dem Löschen eines Schlags und vor dem Jahresabschluss.
 - **Achtung:** „Browserdaten löschen“ mit *Cookies und Websitedaten* löscht auch die Planer-Daten im Browser.
   Datendatei und heruntergeladene Sicherungen sind davon nicht betroffen.
 
@@ -119,18 +130,14 @@ keine Rechtliche Verantwortung auf Korrektheit!
   - `store.js`: Datenmodell.
   - `api.js`: lokale Schnittstelle mit denselben Pfaden wie der frühere Python-Server.
 - `persist.js`: IndexedDB, tägliche Sicherungen und Datendatei (File System Access API).
-- `data.js` wird aus der Python-Referenz erzeugt: `python3 tools/gen_data.py python-referenz`.
+- `data.js`: Stammdaten (Kulturen, Standortprofile, Rechtstexte und deren Stand), von Hand gepflegt.
 - Fremdbibliotheken liegen in `app/vendor/`: Leaflet (BSD-2), Leaflet.draw (MIT), shpjs (MIT) und proj4js (MIT).
 
-**Tests:** `node tests/run_tests.js`.
-- Der Test vergleicht den JavaScript-Kern mit der Python-Version 1.1 anhand von 400 zufälligen Szenarien:
-  Arbeitspläne, Sperrfristen, Vorschläge, Empfehlungen, Arbeitszeit und Eingabeprüfung. Alle Ergebnisse
-  müssen exakt übereinstimmen.
-- Die Referenz neu erzeugen: `python3 tools/make_reference.py python-referenz 400` (schreibt
-  `tests/reference.json.gz`).
-- `python-referenz/` enthält den Rechenkern der früheren Python-Version 1.1 samt ihren Tests
-  (`cd python-referenz && python3 -m unittest discover -s tests`). Er wird nur zum Erzeugen von `data.js` und
-  der Testreferenz gebraucht, nicht zum Betrieb des Planers.
+**Tests:** `node tests/run_tests.js` (nur Node nötig).
+- 400 gespeicherte Szenarien mit festen Ergebnissen (`tests/reference.json.gz`): Arbeitspläne, Sperrfristen,
+  Vorschläge, Empfehlungen, Arbeitszeit und Eingabeprüfung. Dazu eigene Tests für Oberflächen-nahe Funktionen.
+- Ändern sich Ergebnisse **absichtlich** (neue Regel, neuer Text): `node tests/update_reference.js` zeigt jede
+  betroffene Stelle; erst nach der Kontrolle mit `--write` übernehmen.
 - Bei jedem Hochladen auf GitHub laufen die Tests automatisch (`.github/workflows/tests.yml`).
 - Neue Version veröffentlichen: Versionsnummer in `app/js/version.js` erhöhen. Der Offline-Zwischenspeicher
   (`app/sw.js`) richtet sich danach; Besucher laden geänderte Dateien ohnehin zuerst aus dem Netz.

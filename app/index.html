@@ -75,8 +75,11 @@ td.num{text-align:right;white-space:nowrap}td.dt{white-space:nowrap}
 .rec h4{margin:8px 0 2px;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
 .pro li::marker{content:"+ ";color:var(--acc);font-weight:700}.con li::marker{content:"− ";color:var(--bad);font-weight:700}.gen li::marker{content:"• ";color:var(--mut)}.loc li::marker{content:"› ";color:var(--warn);font-weight:700}
 .mini{display:inline-block;height:6px;border-radius:3px;background:var(--acc);vertical-align:middle}
-/* Arbeitszeit */
+/* Arbeit */
 .bar{height:10px;background:var(--acc);border-radius:4px}
+.ag{display:flex;gap:9px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line)}.ag>input,.ag>.agbox{flex:none;width:18px;height:18px;margin-top:2px}.ag>div{flex:1;min-width:0}
+.ag button.link{padding:0;font-size:inherit}h4.agh{margin:12px 0 2px;font-size:12px;color:var(--mut)}h4.agh.late{color:var(--bad)}
+#parkTbl input{padding:5px 6px}#parkTbl td{vertical-align:middle}#parkTbl td:not(:first-child){width:68px}
 /* Karte */
 .maphint{position:absolute;z-index:500;left:50%;top:14px;transform:translateX(-50%);background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 14px;box-shadow:0 3px 12px rgba(0,0,0,.18);max-width:90%;display:flex;gap:10px;align-items:center}
 .legend{background:var(--card);color:var(--ink);padding:6px 9px;border-radius:8px;box-shadow:var(--sh);font-size:12px;max-height:40vh;overflow:auto}
@@ -84,6 +87,7 @@ td.num{text-align:right;white-space:nowrap}td.dt{white-space:nowrap}
 /* Schlag-Übersicht und große Tippflächen für schmale Bildschirme (nur unter 768px) */
 .quick{display:none}
 @media(max-width:767px){
+  .ag>input,.ag>.agbox{width:26px;height:26px}.ag button.link{min-height:32px}
   .quick{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
   .quick .q{display:flex;flex-direction:column;gap:1px;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);text-align:left;font-size:14px}
   .quick .q span{font-size:11.5px;color:var(--mut)}.quick .q b{hyphens:auto;overflow-wrap:break-word}.quick .q small{font-size:12px;color:var(--mut)}
@@ -101,7 +105,7 @@ td.num{text-align:right;white-space:nowrap}td.dt{white-space:nowrap}
 /* Dialog und Meldungen */
 dialog{border:0;border-radius:12px;padding:0;max-width:min(460px,92vw);width:100%;background:var(--card);color:var(--ink);box-shadow:0 10px 40px rgba(0,0,0,.3)}
 dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{margin:4px 0 8px}
-.dlgbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.dlgbtns{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:14px}
 #toasts{position:fixed;right:16px;bottom:16px;z-index:2000;display:flex;flex-direction:column;gap:6px;pointer-events:none}
 .toast{background:#2b2e27;color:#fff;padding:9px 14px;border-radius:9px;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:360px;animation:tin .2s}
 .toast.err{background:var(--bad)}@keyframes tin{from{opacity:0;transform:translateY(8px)}}
@@ -129,7 +133,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
     <div class="brand"><img src="icon.svg" alt=""> Fruchtfolge-Planer <span class="save" id="saveState"></span></div>
     <nav class="tabs" id="mainTabs">
       <button data-tab="fields" class="on">Schläge</button><button data-tab="farm">Betrieb</button>
-      <button data-tab="work">Arbeitszeit</button><button data-tab="help">Hilfe</button>
+      <button data-tab="work">Arbeit</button><button data-tab="help">Hilfe</button>
     </nav>
   </header>
   <div id="fileBanner" class="banner noprint" hidden></div>
@@ -200,9 +204,12 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
           <div id="herd" class="info"></div>
           <div class="mut">kg N je Tier und Jahr aus deiner Düngeplanung bzw. DüV Anlage 1 eintragen (keine Standardwerte hinterlegt).</div></div>
       </div>
+      <div class="card"><h3>Maschinen des Betriebs</h3>
+        <div class="mut">Gilt für alle Schläge. Leer = Richtwert (grau). Ein eigener Wert an einem Schlag hat Vorrang.</div>
+        <details><summary class="mut" id="parkSum">Geräte eintragen</summary><table id="parkTbl"></table></details></div>
       <div class="card" id="fileCard"><h3>Datendatei auf dem PC</h3><div class="mut" id="storeInfo" style="margin-bottom:6px"></div><div id="fileBox"></div></div>
       <div class="card"><h3>Datensicherung</h3>
-        <div class="mut">Der Planer legt im Browser täglich automatisch eine Sicherung an (die letzten 14 Tage). Eine heruntergeladene Sicherung kannst du auf einem anderen PC oder Browser wieder einspielen.</div>
+        <div class="mut">Der Planer legt im Browser täglich automatisch eine Sicherung an (die letzten 14 Tage), zusätzlich vor dem Löschen eines Schlags, vor dem Einspielen und vor dem Saisonwechsel. Eine heruntergeladene Sicherung kannst du auf einem anderen PC oder Browser wieder einspielen.</div>
         <div class="actions" style="margin-top:8px">
           <button type="button" class="pri" id="exportBtn">Sicherung herunterladen</button>
           <button id="restoreBtn" type="button">Sicherung einspielen …</button>
@@ -211,11 +218,14 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
       </div>
       <div class="mut" id="disc"></div>
     </section>
-    <!-- ARBEITSZEIT -->
+    <!-- ARBEIT -->
     <section id="tab-work" hidden>
+      <div class="card"><div class="between"><h3 style="margin:0">Anstehende Arbeiten</h3>
+        <select id="agDays" style="width:auto" aria-label="Zeitraum"><option value="7">7 Tage</option><option value="14" selected>14 Tage</option><option value="30">30 Tage</option></select></div>
+        <div id="agenda"></div></div>
       <div class="card"><div class="between"><h3 style="margin:0">Maschinenstunden</h3><select id="year" style="width:auto"></select></div>
         <div id="work" style="margin-top:8px"></div>
-        <div class="mut">Offene Arbeiten aller Schläge. Schätzwerte ohne Wege, Nachfüllen und Wetter. Werte je Arbeitsgang änderst du im Arbeitsplan eines Schlags (Klick auf die Stunden).</div></div>
+        <div class="mut">Offene Arbeiten aller Schläge. Schätzwerte ohne Wege, Nachfüllen und Wetter. Deine Maschinen trägst du unter <b>Betrieb</b> ein; Abweichungen je Schlag im Arbeitsplan (Klick auf die Stunden).</div></div>
       <div class="card"><h3>Je Schlag</h3><div id="workFields"></div></div>
     </section>
     <!-- HILFE -->
@@ -228,7 +238,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
           <li>Im Schlag unter <b>Plan</b> Vorfrucht und Kultur wählen. Alles wird sofort gespeichert.</li>
           <li>Unter <b>Empfehlung</b> den Standort beschreiben – das Programm bewertet alle Kulturen mit Begründung und Nachteilen.</li>
           <li>Unter <b>Boden</b> die Bodenprobe aus dem Laborbericht eintragen; sie steuert Kalk- und Grunddüngung.</li>
-          <li>Erledigte Arbeiten im Arbeitsplan abhaken. <b>Arbeitszeit</b> zeigt die Maschinenstunden je Monat.</li>
+          <li>Erledigte Arbeiten im Arbeitsplan abhaken. <b>Arbeit</b> zeigt, was in den nächsten Tagen auf allen Schlägen ansteht, und die Maschinenstunden je Monat.</li>
         </ol></div>
       <div class="card"><h3>Gut zu wissen</h3>
         <ul style="padding-left:18px;margin:4px 0">
@@ -254,6 +264,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
 <script src="js/version.js"></script>
 <script src="js/crops.js"></script>
 <script src="js/planner.js"></script>
+<script src="js/gloez.js"></script>
 <script src="js/grassland.js"></script>
 <script src="js/regions.js"></script>
 <script src="js/workload.js"></script>
@@ -263,6 +274,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}dialog form{padding:16px}dialog p{ma
 <script src="js/api.js"></script>
 <script src="js/demo.js"></script>
 <script src="js/persist.js"></script>
+<script src="js/rescue.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

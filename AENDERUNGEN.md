@@ -1,5 +1,40 @@
 # Änderungen
 
+## Version 2.3 – Sicherer mit den Daten, fit für das Anbaujahr 2027
+
+**Daten und Eingaben**
+- Ein Dezimalpunkt wird als Komma gelesen: Aus „4.5“ m Arbeitsbreite wurden vorher 45 m. Bitte eigene
+  Maschinenwerte und Bodenproben, die mit Punkt eingegeben wurden, einmal prüfen.
+- Sicherungen und die Datendatei werden vor dem Übernehmen geprüft. Ist der Speicher beschädigt, erscheint eine
+  Notfall-Ansicht zum Herunterladen, Reparieren und Wiederherstellen.
+- Vor dem Löschen eines Schlags und vor dem Abschließen eines Anbaujahrs wird eine Sicherung angelegt.
+- Wurde die Datendatei an anderer Stelle geändert (zweiter PC, OneDrive), wird sie nicht mehr einfach
+  überschrieben: Hat sich nur die Datei geändert, lädt der Planer sie; haben sich beide Stände geändert, fragt er,
+  welcher gelten soll.
+
+**Durchs Jahr**
+- **Anbaujahr abschließen:** Die Kultur wird zur Vorfrucht und kommt in die Anbauhistorie, der Arbeitsplan
+  beginnt neu. Beim Grünland wechselt der Jahresplan.
+- **Anstehende Arbeiten** (Reiter *Arbeit*): alle Schläge zusammen für 7, 14 oder 30 Tage, Überfälliges zuerst,
+  direkt abhakbar.
+- **Maschinen des Betriebs** (Reiter *Betrieb*): Arbeitsbreite, Geschwindigkeit und Wirkungsgrad einmal für alle
+  Schläge eintragen. Ein Wert am einzelnen Schlag hat Vorrang.
+
+**Kleegras, Luzerne und Gras**
+- Ist die Vorfrucht eine andere Kultur, plant der Arbeitsplan jetzt die **Aussaat** mit erstem Schnitt.
+  Steht der Bestand schon, als Vorfrucht **dieselbe Kultur** wählen, dann bleibt es beim Pflegeplan.
+- Nach einem mehrjährigen Bestand beginnt die Folgekultur frühestens Mitte September.
+
+**GLÖZ 7**
+- Steht nachweislich dieselbe Hauptkultur wieder auf dem Schlag, erscheint ein Hinweis mit der Fundstelle in
+  § 18 GAPKondV. Er prüft **nicht**, ob die Vorgabe im Betrieb erfüllt ist: Flächenanteile, Zwischenfrüchte und
+  Ausnahmen kennt die App nicht vollständig. Kein Hinweis heißt deshalb nicht „alles in Ordnung“.
+- An den Regeln zu den Roten Gebieten wurde nichts geändert.
+
+**Für Entwickler**
+- Die Python-Referenz und `tools/` sind entfernt. `data.js` wird von Hand gepflegt, die Tests vergleichen mit
+  festen Werten und laufen auf GitHub automatisch.
+
 ## Standort- und Klimahinweise je Schlag
 
 - **Klimahinweise aus Open-Meteo:** „Klimawerte für diesen Schlag schätzen“ lädt jetzt zusätzlich die

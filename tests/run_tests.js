@@ -1,23 +1,14 @@
-/* Prüft den JavaScript-Rechenkern gegen die Python-Referenz (tests/reference.json.gz).
-   Aufruf: node tests/run_tests.js */
+/* Prüft den Rechenkern: feste Testwerte (tests/reference.json.gz) und eigene Tests.
+   Aufruf: node tests/run_tests.js
+   Ändern sich Ergebnisse absichtlich: node tests/update_reference.js (siehe dort). */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
+const { APP, loadCore, norm, readReference, runCase, runUnits } = require('./core');
 
-const APP = path.join(__dirname, '..', 'app', 'js');
-const CORE = ['util.js', 'data.js', 'crops.js', 'planner.js', 'grassland.js', 'regions.js', 'workload.js', 'advisor.js', 'geo.js', 'store.js', 'api.js', 'demo.js'];
-function loadCore(withProj4) {
-  const ctx = { console, URLSearchParams, Uint8Array, Math, Date, JSON, crypto: require('crypto').webcrypto };
-  ctx.globalThis = ctx;
-  vm.createContext(ctx);
-  if (withProj4) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'vendor', 'proj4', 'proj4.js'), 'utf8'), ctx);
-  for (const f of CORE) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf8'), ctx, { filename: f });
-  return ctx.FFK;
-}
 const FFK = loadCore(false);
-const norm = x => JSON.parse(JSON.stringify(x));
 
 let failures = 0, checks = 0;
 function same(actual, expected, what) {
@@ -31,40 +22,28 @@ function same(actual, expected, what) {
       const a = JSON.stringify(norm(actual)), b = JSON.stringify(norm(expected));
       let i = 0;
       while (i < a.length && a[i] === b[i]) i++;
-      console.log('  JS    : …' + a.slice(Math.max(0, i - 160), i + 200));
-      console.log('  Python: …' + b.slice(Math.max(0, i - 160), i + 200));
+      console.log('  ist     : …' + a.slice(Math.max(0, i - 160), i + 200));
+      console.log('  erwartet: …' + b.slice(Math.max(0, i - 160), i + 200));
     }
   }
 }
 
-const ref = JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(__dirname, 'reference.json.gz'))).toString('utf8'));
-
 /* 1) Szenarien über den Store */
+const ref = readReference();
+const NAMES = { overview: 'Schlagliste', settings: 'Betriebseinstellungen', detail: 'Arbeitsplan', suggestion: 'Vorschlag', recommend: 'Empfehlung', workload: 'Arbeitszeit' };
 ref.cases.forEach((c, i) => {
-  const st = new FFK.store.Store(JSON.parse(JSON.stringify(c.data)));
-  same(st.overview(), c.out.overview, `Fall ${i}: Schlagliste`);
-  same(st.settings(), c.out.settings, `Fall ${i}: Betriebseinstellungen`);
-  same(st.detail(c.fid), c.out.detail, `Fall ${i}: Arbeitsplan`);
-  if (!c.grass) {
-    same(st.suggestion(c.fid, c.out.suggest_count), c.out.suggestion, `Fall ${i}: Vorschlag`);
-    same(st.recommendation(c.fid, { slot: c.out.slot }), c.out.recommend, `Fall ${i}: Empfehlung (Position ${c.out.slot})`);
-  }
-  same(st.workload(c.out.workload_year), c.out.workload, `Fall ${i}: Arbeitszeit`);
+  const out = runCase(FFK, c);
+  for (const [k, label] of Object.entries(NAMES)) if (k in c.out) same(out[k], c.out[k], `Fall ${i}: ${label}`);
 });
 
 /* 2) Einzelfunktionen */
 const U = FFK.util;
-for (const [s, exp] of ref.units.parse_md) same(FFK.regions.parseMd(s), exp, `parse_md(${JSON.stringify(s)})`);
-const errOr = fn => { try { return { ok: fn() }; } catch (e) { return { error: e.message }; } };
-for (const [b, exp] of ref.units.clean_settings) same(errOr(() => FFK.store.cleanSettings(b, {})), exp, `clean_settings(${JSON.stringify(b)})`);
-for (const [b, exp] of ref.units.clean_sample) same(errOr(() => FFK.store.cleanSample(b)), exp, `clean_sample(${JSON.stringify(b)})`);
-for (const [b, exp] of ref.units.clean_site) same(errOr(() => FFK.advisor.cleanSite(b)), exp, `clean_site(${JSON.stringify(b)})`);
-for (const [x, d, exp] of ref.units.fmt) same(U.fmtDe(x, d), exp, `_fmt(${x}, ${d})`);
-for (const [x, d, exp] of ref.units.round) same(U.round(x, d), exp, `round(${x}, ${d})`);
+const units = runUnits(FFK, ref.units);
+for (const [k, list] of Object.entries(ref.units)) list.forEach((exp, i) => same(units[k][i], exp, `${k}: ${JSON.stringify(exp.slice(0, -1))}`));
 
-console.log(`\nReferenzvergleich: ${checks - failures}/${checks} Prüfungen identisch mit Python.`);
+console.log(`\nFeste Testwerte: ${checks - failures}/${checks} Prüfungen stimmen.`);
 
-/* 3) Eigene Tests für die Browser-Version */
+/* 3) Eigene Tests */
 const own = [];
 const test = (name, fn) => own.push([name, fn]);
 
@@ -429,6 +408,203 @@ test('Klima: ohne Open-Meteo nur statische Standorthinweise, kein Fehler', async
   assert.strictEqual(r.status, 200);
   assert.strictEqual(st.data.fields[0].climate, undefined);
   assert.strictEqual((await api.request('POST', '/api/fields/gibtsnicht/climate', { climate: null })).status, 404);
+});
+
+/* ---------- Schutz vor Datenverlust und falschen Werten ---------- */
+const SQUARE = { type: 'Polygon', coordinates: [[[9.5, 50.2], [9.51, 50.2], [9.51, 50.207], [9.5, 50.207], [9.5, 50.2]]] };
+const okField = o => Object.assign({ id: 'a1', name: 'A', area_ha: 5, geometry: SQUARE, kind: 'acker', plan: null, soil: [] }, o || {});
+
+test('Zahleneingabe: Punkt und Komma als Dezimalzeichen, Tausenderpunkt nur bei ganzen Werten', () => {
+  for (const [v, whole, exp] of [['4.5', false, 4.5], ['4,5', false, 4.5], ['1.200,5', false, 1200.5], ['1.200', false, 1.2], ['1.200', true, 1200],
+    ['12.500', true, 12500], [' 3 ', false, 3], [24, false, 24]]) assert.strictEqual(U.parseDe(v, whole), exp, `${v} ${whole}`);
+  for (const bad of ['', 'abc', '1,2,3', '1,200.5', null]) assert.ok(Number.isNaN(U.parseDe(bad)), String(bad));
+});
+
+test('Sicherung prüfen: fehlerhafte Angaben werden abgewiesen, nichts wird übernommen', async () => {
+  const st = new FFK.store.Store({ fields: [okField({ name: 'Bleibt' })] }), api = FFK.api.create(st);
+  const cases = {
+    'Umriss fehlt': okField({ geometry: null }),
+    'Umriss kaputt': okField({ geometry: { type: 'Polygon', coordinates: [[['x', 1], [2, 3], [4, 5]]] } }),
+    'Fläche': okField({ area_ha: 'viel' }),
+    'Name': okField({ name: 12 }),
+    'Kennung': okField({ id: 'a/b' }),
+    'Startdatum': okField({ plan: { target: 'WHEAT', start: 'gestern' } }),
+    'Probedatum': okField({ soil: [{ date: '31.02.2026' }] }),
+    'Grünlandjahr': okField({ kind: 'gruenland', plan: { year: '"><img src=x>' } }),
+    'Erledigt-Datum': okField({ plan: { target: 'WHEAT', start: '2026-07-25', progress: { stubble: { done: true, done_at: 'x' } } } }),
+  };
+  for (const [what, field] of Object.entries(cases)) {
+    const r = await api.request('POST', '/api/restore', { fields: [field] });
+    assert.strictEqual(r.status, 400, what);
+    assert.ok(/Nicht eingespielt/.test(r.body.error), what + ': ' + r.body.error);
+  }
+  for (const bad of [{ fields: [okField(), okField()] }, { fields: [], farm: { name: 'Hof', lat: 'x', lon: 9 } }, { fields: [], settings: { land: 'XX' } }]) {
+    assert.strictEqual((await api.request('POST', '/api/restore', bad)).status, 400);
+  }
+  assert.strictEqual(st.data.fields[0].name, 'Bleibt', 'vorhandene Daten unverändert');
+});
+
+test('Sicherung prüfen: gültige und ältere Daten werden angenommen, Reparatur entfernt nur Fehlerhaftes', () => {
+  const S = FFK.store;
+  assert.deepStrictEqual(norm(S.inspect(FFK.demo.build(U.date(2026, 12, 16)))), []);
+  assert.deepStrictEqual(norm(S.inspect({ fields: [{ id: 'x', name: 'alt', area_ha: 2, geometry: SQUARE }] })), [], 'ohne kind/plan/soil');
+  const data = { fields: [okField(), okField({ id: 'b', name: 'kaputt', geometry: null }), okField({ id: 'c' })], farm: { lat: null }, settings: { land: 'ST' } };
+  assert.strictEqual(S.inspect(data).length, 2);
+  const fixed = S.repair(data);
+  assert.deepStrictEqual(fixed.fields.map(f => f.id).join(), 'a1,c');
+  assert.strictEqual(fixed.farm, null);
+  assert.deepStrictEqual(norm(S.inspect(fixed)), []);
+  assert.strictEqual(data.fields.length, 3, 'Original bleibt');
+});
+
+test('Datendatei übernehmen: Änderungszeitpunkt bleibt erhalten', () => {
+  const st = new FFK.store.Store(null);
+  st.adopt({ fields: [okField()], lastModified: '2026-05-01T00:00:00.000Z', saved_at: '2026-05-01T00:00:00.000Z' });
+  assert.strictEqual(st.data.lastModified, '2026-05-01T00:00:00.000Z');
+  assert.throws(() => st.adopt({ fields: [okField({ geometry: null })] }));
+  assert.strictEqual(st.data.fields.length, 1);
+});
+
+function loadPersist(extra) {
+  const ctx = Object.assign({ console: { error() {}, log() {} }, Math, Date, JSON, setTimeout }, extra || {});
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  for (const f of ['util.js', 'persist.js']) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf8'), ctx, { filename: f });
+  return ctx.FFK.persist;
+}
+
+test('Datendatei: wann geschrieben, geladen oder nachgefragt wird', () => {
+  const d = loadPersist().syncDecision, t1 = '2026-01-01T00:00:00.000Z', t2 = '2026-02-01T00:00:00.000Z', t3 = '2026-03-01T00:00:00.000Z';
+  assert.strictEqual(d(t2, t2, t1), 'same');
+  assert.strictEqual(d(t1, t2, t1), 'write', 'nur im Browser geändert');
+  assert.strictEqual(d(t2, t1, t1), 'load', 'nur die Datei geändert (zweiter PC)');
+  assert.strictEqual(d(t2, t3, t1), 'conflict', 'beide geändert');
+  assert.strictEqual(d(t1, t2, t2), 'conflict', 'Datei durch älteren Stand ersetzt');
+  assert.strictEqual(d(t1, t2, null), 'conflict', 'ohne Merker nicht raten');
+  assert.strictEqual(d(t2, t1, null), 'conflict');
+  assert.strictEqual(d(t1, null, null), 'load', 'neues Gerät');
+  assert.strictEqual(d(null, t1, t1), 'conflict', 'Datei ohne Zeitstempel');
+});
+
+test('Sicherungsnamen: nur bekannte Arten, lesbare Bezeichnung', () => {
+  const P = loadPersist();
+  assert.deepStrictEqual(norm(P.backupLabel('daten-2026-12-16.json')), { date: '16.12.2026', kind: 'täglich' });
+  assert.deepStrictEqual(norm(P.backupLabel('daten-2026-12-16-vor-loeschen-101112.json')), { date: '16.12.2026', kind: 'vor dem Löschen' });
+  assert.strictEqual(P.backupLabel('daten-2026-12-16-vor-irgendwas-101112.json').kind, '');
+});
+
+/* Plan rechnen und die Aufgaben je Zyklus als { id: [Start, Ende] } lesen. */
+const cyclesOf = d => FFK.planner.project(FFK.planner.planFrom(d));
+const task = (c, id) => c.tasks.find(t => t.id === id);
+
+test('Kleegras nach Getreide: Aussaat und erster Schnitt, danach Folgekultur ab Mitte September', () => {
+  const [a, b] = cyclesOf({ previous: 'WHEAT', target: 'CLOVER', start: '2027-02-01', rotation: ['WHEAT'] });
+  assert.ok(task(a, 'sow') && task(a, 'stubble'), 'Aussaat mit Bodenbearbeitung');
+  assert.strictEqual(task(a, 'harvest').label, 'Erster Schnitt');
+  assert.ok(!task(a, 'n1'), 'Leguminose ohne Stickstoffgabe');
+  assert.strictEqual(a.year, 2027);
+  assert.ok(task(b, 'stubble').start >= U.date(2027, 9, 15), 'Umbruch erst ab Mitte September');
+  assert.strictEqual(b.year, 2028);
+});
+
+test('Mehrjähriger Bestand: nur Pflege, weiteres Jahr in der Folge zählt als nächstes Jahr', () => {
+  const [a, b] = cyclesOf({ previous: 'CLOVER', target: 'CLOVER', start: '2026-12-01', rotation: ['CLOVER'] });
+  assert.ok(!task(a, 'sow') && task(a, 'harvest'));
+  assert.strictEqual(a.score, null);
+  assert.deepStrictEqual(norm(a.reasons), ['Mehrjähriger Bestand wird weitergeführt.']);
+  assert.ok(!task(b, 'sow'));
+  assert.deepStrictEqual([a.year, b.year], [2027, 2028]);
+  const [c, d] = cyclesOf({ previous: 'WHEAT', target: 'GRASS', start: '2027-02-01', rotation: ['GRASS'] });
+  assert.deepStrictEqual([c.year, d.year], [2027, 2028], 'auch bei Gras mit langem Schnittfenster');
+  const [only] = cyclesOf({ target: 'ALFALFA', start: '2027-02-01' });
+  assert.ok(!task(only, 'sow'), 'ohne Vorfrucht wird ein vorhandener Bestand angenommen');
+});
+
+test('Herbstansaat von Gras: erster Schnitt und Stickstoff erst im Folgejahr', () => {
+  const [a] = cyclesOf({ previous: 'WHEAT', target: 'GRASS', start: '2027-08-01', options: { tillage: 'direct' } });
+  assert.strictEqual(U.month(task(a, 'sow').start), 8);
+  assert.strictEqual(a.year, 2028);
+  assert.strictEqual(U.year(task(a, 'n1').start), 2028);
+});
+
+const seasonStore = plan => new FFK.store.Store({ fields: [okField({ plan })] });
+
+test('Anbaujahr abschließen: Kultur wird Vorfrucht, Plan beginnt neu', () => {
+  const st = seasonStore({ previous: 'BARLEY', target: 'CANOLA', start: '2025-08-10', rotation: ['WHEAT', 'MAIZE'], catch_crop: 'frost',
+    progress: { harvest: { done: true, done_at: '2026-07-28' } }, machines: { sow: { width: 6, speed: 8, efficiency: 80 } } });
+  const id = st.data.fields[0].id;
+  assert.throws(() => st.closeSeason(id, { date: '2026-07-28', next: '' }), /nächste Kultur/);
+  assert.throws(() => st.closeSeason(id, { date: '2999-01-01', next: 'WHEAT' }), /Zukunft/);
+  assert.throws(() => st.closeSeason(id, { date: 'gestern', next: 'WHEAT' }), /Erntedatum/);
+  assert.strictEqual(st.data.fields[0].plan.target, 'CANOLA', 'nach Fehlern unverändert');
+  assert.strictEqual(st.closeSeason(id, { date: '2026-07-28', next: 'WHEAT' }), true);
+  const p = st.data.fields[0].plan;
+  assert.deepStrictEqual([p.previous, p.target, p.start, p.catch_crop], ['CANOLA', 'WHEAT', '2026-07-28', 'none']);
+  assert.deepStrictEqual(norm(p.rotation), ['MAIZE']);
+  assert.deepStrictEqual(norm(p.history), [{ crop: 'BARLEY', year: 2025 }, { crop: 'CANOLA', year: 2026 }]);
+  assert.deepStrictEqual(norm(p.progress), {});
+  assert.ok(p.machines.sow, 'Maschinenwerte bleiben');
+  assert.strictEqual(st.closeSeason('gibtsnicht', {}), false);
+});
+
+test('Jahr abschließen beim Grünland', () => {
+  const st = new FFK.store.Store({ fields: [okField({ kind: 'gruenland', plan: { year: 2026, use: 'wiese', progress: { mow1: { done: true } } } })] });
+  st.closeSeason(st.data.fields[0].id, {});
+  assert.strictEqual(st.data.fields[0].plan.year, 2027);
+  assert.deepStrictEqual(norm(st.data.fields[0].plan.progress), {});
+});
+
+test('GLÖZ-7-Hinweis: nur bei nachweislich wiederholter Hauptkultur', () => {
+  const notes = d => { const plan = FFK.planner.planFrom(d); return FFK.gloez.notes(plan, FFK.planner.project(plan)).map(n => n === null ? 0 : n.includes('in Folge') ? 3 : 2); };
+  const at = { start: '2026-08-10' };
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'WHEAT', target: 'WHEAT', rotation: ['WHEAT'] })), [2, 3]);
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'MAIZE', target: 'SILAGEMAIZE' })), [2], 'Silo- und Körnermais sind dieselbe Kultur');
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'MAIZE', target: 'MAIZE', history: [{ crop: 'SILAGEMAIZE', year: 2025 }] })), [3]);
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'CANOLA', target: 'WHEAT', history: [{ crop: 'WHEAT', year: 2025 }] })), [0], 'dazwischen gewechselt');
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'BARLEY', target: 'SPRINGBARLEY' })), [0], 'Winter- und Sommerform zählen getrennt');
+  for (const c of ['PEA', 'CLOVER', 'RYE', 'SPINACH', 'GRASS']) assert.deepStrictEqual(norm(notes({ ...at, previous: c, target: c })), [0], c);
+  const st = seasonStore({ previous: 'WHEAT', target: 'WHEAT', start: '2026-08-10' });
+  assert.match(st.detail(st.data.fields[0].id).cycles[0].gloez, /§ 18 Abs\. 2/);
+});
+
+test('Anstehende Arbeiten: Zeitfenster, Überfälliges, Vorschau, Abschließen', () => {
+  const today = U.date(2027, 3, 1);
+  const st = seasonStore({ previous: 'CANOLA', target: 'WHEAT', start: '2026-09-01', progress: {} });
+  const a = st.agenda(14, today);
+  assert.strictEqual(a.today, '2027-03-01');
+  const late = a.items.filter(x => x.overdue), soon = a.items.filter(x => !x.overdue);
+  assert.ok(late.some(x => x.task_id === 'sow'), 'nicht abgehakte Aussaat ist überfällig');
+  assert.ok(late.every(x => !x.optional && !x.forecast && x.finish < a.today));
+  assert.ok(soon.some(x => x.task_id === 'n1'), 'Düngung im März steht an');
+  assert.ok(soon.every(x => x.finish >= a.today && x.start <= '2027-03-15'));
+  assert.ok(a.items.findIndex(x => !x.overdue) === late.length, 'Überfälliges steht oben');
+  assert.strictEqual(a.close.length, 0);
+  const id = st.data.fields[0].id;
+  st.mark(id, 'sow', true);
+  assert.ok(!st.agenda(14, today).items.some(x => x.task_id === 'sow' && !x.forecast), 'Erledigtes verschwindet');
+  st.mark(id, 'harvest', true);
+  assert.strictEqual(st.agenda(14, today).close.length, 1);
+});
+
+test('Maschinen des Betriebs: gelten für alle Schläge, Wert am Schlag hat Vorrang', () => {
+  const plan = { previous: 'CANOLA', target: 'WHEAT', start: '2026-09-01' };
+  const st = new FFK.store.Store({ fields: [okField({ id: 'a', plan: { ...plan } }), okField({ id: 'b', plan: { ...plan } })] });
+  const sow = id => st.detail(id).cycles[0].tasks.find(t => t.id === 'sow');
+  const base = sow('a').hours;
+  st.setSettings({ machines: { sow: { width: '8', speed: 10, efficiency: 80 }, roll: { width: 0, speed: 1, efficiency: 1 }, quatsch: { width: 1, speed: 1, efficiency: 80 } } });
+  assert.deepStrictEqual(Object.keys(st.settings().machines), ['sow'], 'Unbrauchbares fällt weg');
+  assert.ok(Math.abs(sow('a').hours - base / 2) < 0.02 && sow('b').hours === sow('a').hours);
+  assert.ok(st.setMachine('a', 'sow', { width: 4, speed: 10, efficiency: 80 }));
+  assert.ok(sow('a').hours === base && sow('b').hours !== base, 'eigener Wert nur an diesem Schlag');
+  assert.ok(st.setMachine('a', 'sow', { width: 2, speed: 10, efficiency: 80, farm: true, kind: 'sow' }));
+  assert.strictEqual(sow('a').machine.width, 2);
+  assert.strictEqual(sow('b').machine.width, 2);
+  st.setMachine('a', 'n1', { width: 30, speed: 12, efficiency: 80, farm: true, kind: 'mineral' });
+  assert.deepStrictEqual(Object.keys(st.settings().machines).sort(), ['K', 'Mg', 'N', 'P', 'mineral', 'sow'], 'Düngerstreuer gilt für alle Dünger');
+  st.setSettings({ eco: true });
+  assert.ok(st.settings().machines.sow, 'andere Angaben lassen die Maschinen stehen');
+  st.setSettings({ machines: {} });
+  assert.ok(!st.settings().machines && sow('b').hours === base);
 });
 
 (async () => {

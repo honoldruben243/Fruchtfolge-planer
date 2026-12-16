@@ -5,7 +5,7 @@
   const FFK = G.FFK;
   const U = FFK.util, VE = FFK.ValueError;
   const { CROPS, GROUP_NAMES } = FFK.crops;
-  const P = FFK.planner, GR = FFK.grassland, A = FFK.advisor, R = FFK.regions, W = FFK.workload, GEO = FFK.geo;
+  const P = FFK.planner, GR = FFK.grassland, A = FFK.advisor, R = FFK.regions, W = FFK.workload, GEO = FFK.geo, GZ = FFK.gloez;
 
   const SOIL_TYPES = A.SOIL_ORDER.slice();
   const FARM_FLAGS = ['eco', 'biogas', 'forage', 'c_beet', 'c_potato', 'c_veg'];
@@ -63,6 +63,15 @@
     for (const k of FARM_FLAGS) out[k] = U.truthy(get(b, k, get(old, k, false)));
     out.animals_enabled = U.truthy(get(b, 'animals_enabled', get(old, 'animals_enabled', false)));
     out.animals = animals;
+    /* Maschinen des Betriebs je Arbeitsart; unbrauchbare Einträge fallen weg. */
+    const park = {}, machines = get(b, 'machines', get(old, 'machines', {}));
+    if (U.isObj(machines)) {
+      for (const kind of Object.keys(W.DEFAULTS)) {
+        const v = U.has(machines, kind) ? machines[kind] : null;
+        if (U.truthy(v) && W.valid(v)) park[kind] = { width: W.toFloat(v.width), speed: W.toFloat(v.speed), efficiency: W.toFloat(v.efficiency) };
+      }
+    }
+    if (Object.keys(park).length) out.machines = park;
     return out;
   }
 
@@ -72,17 +81,83 @@
     return Array.from(a, x => x.toString(16).padStart(2, '0')).join('');
   }
 
+  /* --- Prüfung eines Datenbestands (Sicherung, Datendatei, Browser-Speicher) --- */
+  const isCoord = (lon, lat) => Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lon) <= 180 && Math.abs(lat) <= 90;
+  const isIso = v => { try { U.fromIso(v); return true; } catch (e) { return false; } };
+  function geometryOk(g) {
+    if (!U.isObj(g) || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) return false;
+    const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+    return Array.isArray(polys) && polys.length > 0 && polys.every(p => Array.isArray(p) && p.length > 0 &&
+      p.every(r => Array.isArray(r) && r.length >= 3 && r.every(c => Array.isArray(c) && isCoord(c[0], c[1]))));
+  }
+  function fieldProblem(f, ids) {
+    if (!U.isObj(f)) return 'kein Schlag';
+    if (typeof f.id !== 'string' || !/^[^/?#\s]+$/.test(f.id)) return 'Kennung fehlt oder ist ungültig';
+    if (ids.has(f.id)) return 'Kennung ist doppelt vergeben';
+    ids.add(f.id);
+    if (typeof f.name !== 'string') return 'Name fehlt';
+    if (!Number.isFinite(f.area_ha) || f.area_ha < 0) return 'Fläche ist keine Zahl';
+    if (!geometryOk(f.geometry)) return 'Umriss fehlt oder ist ungültig';
+    if (f.kind && f.kind !== 'acker' && f.kind !== 'gruenland') return 'unbekannte Nutzung';
+    if (f.plan && !U.isObj(f.plan)) return 'Plan ist ungültig';
+    if (f.site && !U.isObj(f.site)) return 'Standortangaben sind ungültig';
+    if (f.soil && !(Array.isArray(f.soil) && f.soil.every(s => U.isObj(s) && (!s.date || isIso(s.date))))) return 'Bodenproben sind ungültig';
+    /* Probeweise durchrechnen: was hier scheitert, würde später die Oberfläche anhalten. */
+    try {
+      const st = new Store({ fields: [JSON.parse(JSON.stringify(f))] });
+      st.overview();
+      st.detail(f.id);
+      st.workload(U.year(U.today()));
+    } catch (e) {
+      return 'Plan nicht lesbar' + (e instanceof VE ? ` (${e.message})` : '');
+    }
+    return null;
+  }
+  /* Liste der Probleme, leer = alles lesbar. `index` = Position des Schlags, `key` = betroffener Abschnitt. */
+  function inspect(data) {
+    if (!U.isObj(data) || !Array.isArray(data.fields)) return [{ index: null, reason: 'Keine gültige Sicherung des Fruchtfolge-Planers' }];
+    const out = [], ids = new Set();
+    data.fields.forEach((f, index) => {
+      const reason = fieldProblem(f, ids);
+      if (reason) out.push({ index, name: U.isObj(f) && typeof f.name === 'string' ? f.name : '', reason });
+    });
+    if (U.truthy(data.farm) && !(U.isObj(data.farm) && isCoord(data.farm.lon, data.farm.lat))) {
+      out.push({ index: null, key: 'farm', reason: 'Hofstelle ohne gültige Position' });
+    }
+    if (U.truthy(data.settings)) {
+      try {
+        if (!U.isObj(data.settings)) throw new VE('kein Objekt');
+        cleanSettings({}, data.settings);
+      } catch (e) {
+        out.push({ index: null, key: 'settings', reason: 'Betriebsangaben ungültig (' + e.message + ')' });
+      }
+    }
+    return out;
+  }
+  const problemText = p => p.index === null ? p.reason : `Schlag ${p.index + 1}${p.name ? ` „${p.name.slice(0, 40)}“` : ''}: ${p.reason}`;
+  /* Kopie ohne die fehlerhaften Schläge bzw. Abschnitte (für den Notfall-Start). */
+  function repair(data) {
+    const problems = inspect(data);
+    const bad = new Set(problems.filter(p => p.index !== null).map(p => p.index));
+    const out = Object.assign({}, data, { fields: data.fields.filter((_, i) => !bad.has(i)) });
+    if (problems.some(p => p.key === 'farm')) out.farm = null;
+    if (problems.some(p => p.key === 'settings')) out.settings = {};
+    return out;
+  }
+
   function checkData(data) {
-    if (!U.isObj(data) || !Array.isArray(data.fields)) throw new VE('Keine gültige Sicherung des Fruchtfolge-Planers');
-    for (const f of data.fields) {
-      if (!U.isObj(f) || !['id', 'name', 'area_ha', 'geometry'].every(k => U.has(f, k))) throw new VE('Sicherung enthält ungültige Schläge');
+    const problems = inspect(data);
+    if (problems.length) {
+      if (problems[0].index === null && !problems[0].key) throw new VE(problems[0].reason);
+      const more = problems.length - 1;
+      throw new VE(`Nicht eingespielt – ungültige Angaben. ${problemText(problems[0])}${more ? ` (weitere Probleme: ${more})` : ''}.`);
     }
     return { fields: data.fields, farm: U.has(data, 'farm') ? data.farm : null, settings: U.truthy(data.settings) ? data.settings : {} };
   }
 
   /* Alte Ankreuzoption „Zwischenfrucht einplanen“ (options.cover) in die Zwischenfrucht-Auswahl übernehmen:
-     als abfrierende Zwischenfrucht vor der Hauptkultur. Der Rechenkern versteht die alte Angabe weiterhin
-     (Abgleich mit der Python-Referenz), die Oberfläche bietet sie nicht mehr an. Gibt die Zahl der Schläge zurück. */
+     als abfrierende Zwischenfrucht vor der Hauptkultur. Der Rechenkern versteht die alte Angabe weiterhin,
+     die Oberfläche bietet sie nicht mehr an. Gibt die Zahl der Schläge zurück. */
   function migrateCover(data) {
     let n = 0;
     for (const f of (U.isObj(data) && Array.isArray(data.fields)) ? data.fields : []) {
@@ -109,6 +184,14 @@
       const clean = checkData(data);
       this.data = clean;
       this.save();
+      return clean.fields.length;
+    }
+
+    /* Stand aus der Datendatei übernehmen: Änderungszeitpunkt bleibt, es ist keine neue Änderung. */
+    adopt(data) {
+      const clean = checkData(data);
+      for (const k of ['lastModified', 'saved_at']) if (data[k]) clean[k] = data[k];
+      this.data = clean;
       return clean.fields.length;
     }
 
@@ -313,6 +396,7 @@
       if (!U.truthy(f.plan)) return null;
       const plan = f.kind === 'gruenland' ? GR.grassFrom(f.plan) : P.planFrom(f.plan);
       plan.soil = this.latestSoil(f);
+      plan.park = cleanSettings({}, this.data.settings || {}).machines || {};
       return plan;
     }
     cyclesOf(f, plan) { return f.kind === 'gruenland' ? GR.projectGrass(plan) : P.project(plan); }
@@ -334,6 +418,36 @@
       f.plan = json;
       this.save();
       return plan;
+    }
+    /* Anbaujahr abschließen: Die Kultur wird zur Vorfrucht, der Arbeitsplan beginnt neu. */
+    closeSeason(fid, body) {
+      body = body || {};
+      const f = this.field(fid);
+      if (!f || !U.truthy(f.plan)) return false;
+      if (f.kind === 'gruenland') {
+        const plan = GR.grassFrom(f.plan);
+        plan.year += 1;
+        plan.progress = {};
+        f.plan = GR.grassJson(plan);
+      } else {
+        const plan = P.planFrom(f.plan);
+        if (!U.has(CROPS, plan.target)) throw new VE('Es ist keine Kultur geplant, die abgeschlossen werden kann');
+        const next = U.pyStr(get(body, 'next', ''));
+        if (!U.has(CROPS, next)) throw new VE('Bitte die nächste Kultur wählen');
+        let date;
+        try { date = U.fromIso(U.pyStr(get(body, 'date', ''))); } catch (e) { throw new VE('Erntedatum fehlt oder ist ungültig'); }
+        if (date > U.today()) throw new VE('Das Erntedatum liegt in der Zukunft');
+        plan.history = P.cleanHistory(P.history(plan).concat([{ crop: plan.target, year: U.year(date) }]));
+        plan.previous = plan.target;
+        plan.target = next;
+        if (plan.rotation[0] === next) plan.rotation = plan.rotation.slice(1);
+        plan.start = date;
+        plan.progress = {};
+        plan.catch_crop = 'none';
+        f.plan = P.planJson(plan);
+      }
+      this.save();
+      return true;
     }
     mark(fid, taskId, done, skipped) {
       const f = this.field(fid);
@@ -358,10 +472,51 @@
       if (!W.valid(v)) return false;
       const f = this.field(fid);
       if (!f || !U.truthy(f.plan)) return false;
+      const values = { width: W.toFloat(v.width), speed: W.toFloat(v.speed), efficiency: W.toFloat(v.efficiency) };
       if (!U.isObj(f.plan.machines)) f.plan.machines = {};
-      f.plan.machines[taskId] = { width: W.toFloat(v.width), speed: W.toFloat(v.speed), efficiency: W.toFloat(v.efficiency) };
+      /* „Für alle Schläge“: Wert gehört dann zum Betrieb, der eigene Wert an diesem Schlag entfällt. */
+      const group = U.truthy(v.farm) ? W.groupOf(U.pyStr(get(v, 'kind', ''))) : null;
+      if (group) {
+        const park = Object.assign({}, this.settings().machines);
+        for (const kind of group) park[kind] = values;
+        this.data.settings = cleanSettings({ machines: park }, this.data.settings || {});
+        delete f.plan.machines[taskId];
+      } else {
+        f.plan.machines[taskId] = values;
+      }
       this.save();
       return true;
+    }
+
+    /* --- Anstehende Arbeiten --- */
+    /* Offene Arbeiten aller Schläge, die überfällig sind oder in den nächsten `days` Tagen anstehen.
+       `close`: Schläge, deren Anbaujahr abgeschlossen werden kann. */
+    agenda(days, today) {
+      today = today === undefined ? U.today() : today;
+      const items = [], close = [];
+      for (const f of this.data.fields) {
+        const plan = this.planOf(f);
+        if (!plan) continue;
+        const grass = f.kind === 'gruenland';
+        this.annotated(f, plan).forEach(c => {
+          if (!c.forecast && (grass ? c.year < U.year(today) : c.tasks.some(t => t.id === 'harvest' && t.done))) close.push({ field: f.id, name: f.name });
+          for (const t of c.tasks) {
+            if (t.done || t.skipped || t.kind === 'advisory') continue;
+            /* Überfällig nur im laufenden Plan und nur für Arbeiten, die nicht bloß bei Bedarf anfallen. */
+            const overdue = !c.forecast && !t.optional && t.finish < today;
+            if (!overdue && !(t.start <= today + days && t.finish >= today)) continue;
+            const v = W.machineValues(plan, t);
+            items.push({ field: f.id, name: f.name, task_id: t.id, label: t.label, start: U.iso(t.start), finish: U.iso(t.finish),
+              overdue, forecast: c.forecast, optional: t.optional, crop: grass ? 'Dauergrünland' : CROPS[c.crop].title,
+              hours: v && f.area_ha ? U.round(W.hours(f.area_ha, v), 2) : null, note: t.note });
+          }
+        });
+      }
+      /* Überfälliges zuerst, dann nach Beginn; im Fenster Begonnenes zählt ab heute. */
+      const key = x => x.overdue ? x.finish : (x.start < U.iso(today) ? U.iso(today) : x.start);
+      items.sort((a, b) => (b.overdue ? 1 : 0) - (a.overdue ? 1 : 0) || key(a).localeCompare(key(b)) ||
+        a.finish.localeCompare(b.finish) || a.name.localeCompare(b.name, 'de', { numeric: true }));
+      return { days, today: U.iso(today), items, close };
     }
 
     /* --- Ausgabe --- */
@@ -375,7 +530,7 @@
           target: plan ? (kind === 'acker' ? plan.target : 'GRUENLAND') : null,
           has_site: this.hasSite(f),
           km: farm ? U.round(GEO.km(farm.lon, farm.lat, lon, lat), 1) : null };
-        /* Nur wenn vorhanden: die Schlagliste bleibt so gleich zur Python-Referenz. */
+        /* Nur wenn vorhanden. */
         if (U.truthy(f.place)) o.place = U.pyStr(f.place);
         return o;
       });
@@ -389,7 +544,9 @@
         plan: f.plan === undefined ? null : f.plan, soil: f.soil || [], cycles: [] };
       if (plan) {
         const grass = kind === 'gruenland';
-        for (const c of this.annotated(f, plan)) {
+        const cycles = this.annotated(f, plan);
+        const gloez = grass ? [] : GZ.notes(plan, cycles);
+        for (const [i, c] of cycles.entries()) {
           const tasks = c.tasks.map(t => {
             const j = P.taskJson(t);
             const v = W.machineValues(plan, t);
@@ -398,7 +555,9 @@
             return j;
           });
           const title = grass ? `Dauergrünland – ${GR.USES[plan.use]}` : CROPS[c.crop].title;
-          res.cycles.push({ crop: c.crop, title, year: c.year, score: c.score, reasons: c.reasons, warnings: c.warnings, tasks, forecast: c.forecast });
+          const cycle = { crop: c.crop, title, year: c.year, score: c.score, reasons: c.reasons, warnings: c.warnings, tasks, forecast: c.forecast };
+          if (gloez[i]) cycle.gloez = gloez[i];
+          res.cycles.push(cycle);
         }
       }
       return res;
@@ -439,5 +598,5 @@
     };
   }
 
-  FFK.store = { Store, catalog, migrateCover, cleanSample, cleanSettings, checkData, SOIL_TYPES, FARM_FLAGS, N_LIMIT };
+  FFK.store = { Store, catalog, migrateCover, cleanSample, cleanSettings, checkData, inspect, repair, problemText, SOIL_TYPES, FARM_FLAGS, N_LIMIT };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

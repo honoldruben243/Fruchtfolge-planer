@@ -29,6 +29,9 @@
           const s = store.suggestion(m[1], Math.max(1, Math.min(3, U.pyInt(q.get('count') || '3'))));
           return s !== null ? ok({ rotation: s }) : notFound('Kein Plan');
         }
+        if (p === '/api/agenda') {
+          return ok(store.agenda(Math.max(1, Math.min(120, U.pyInt(q.get('days') || '14')))));
+        }
         if (p === '/api/workload') {
           const year = Math.max(1900, Math.min(2200, U.pyInt(q.get('year') || U.year(U.today()))));
           return ok(store.workload(year));
@@ -68,6 +71,7 @@
         return ha !== null ? ok({ area_ha: ha }) : notFound('Feld nicht gefunden');
       }
       if ((m = /^\/api\/fields\/([^/]+)\/plan$/.exec(p))) return r(!!store.setPlan(m[1], b));
+      if ((m = /^\/api\/fields\/([^/]+)\/close$/.exec(p))) return r(store.closeSeason(m[1], b), 'Kein Plan zum Abschließen');
       if ((m = /^\/api\/fields\/([^/]+)\/site$/.exec(p))) {
         const s = store.setSite(m[1], b);
         return s !== null ? ok(s) : notFound('Feld nicht gefunden');

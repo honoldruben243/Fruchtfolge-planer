@@ -8,6 +8,9 @@ const D=iso=>iso?new Date(iso+'T00:00:00'):null;
 const fmt=iso=>iso?D(iso).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'2-digit'}):'';
 const num=(n,d=1)=>Number(n).toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d});
 const today=()=>FFK.util.iso(FFK.util.today());
+/* Zahl für ein Eingabefeld (Dezimalkomma) bzw. Eingabe für die Speicherung: Unlesbares bleibt stehen und wird gemeldet. */
+const deNum=v=>v==null||v===''?'':String(v).replace('.',',');
+const numIn=(v,whole)=>{const s=String(v??'').trim(),x=FFK.util.parseDe(s,whole);return !s||Number.isNaN(x)?s:x};
 /* Rechenkern und Speicher laufen im Browser; api() spricht die lokale Schnittstelle an (kein Server). */
 let STORE=null,API=null;
 async function api(path,opt={}){
@@ -21,7 +24,7 @@ let saveTimer;
 const fmtStamp=(s,sec)=>s?new Date(s).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',...(sec?{second:'2-digit'}:{})})+' Uhr':'unbekannt';
 function renderLastSaved(){
   const el=$('lastSaved');if(!el||!STORE)return;const m=FFK.persist.modified(STORE.data),st=FFK.persist.status();
-  el.innerHTML=m?`Zuletzt gespeichert: <b>${fmtStamp(m)}</b>${st.linked&&st.permission==='granted'?` · auch in „${esc(st.name)}“`:''}`:'Noch nichts gespeichert.';
+  el.innerHTML=m?`Zuletzt gespeichert: <b>${fmtStamp(m)}</b>${st.linked&&st.permission==='granted'&&!st.conflict?` · auch in „${esc(st.name)}“`:''}`:'Noch nichts gespeichert.';
 }
 function saved(){renderLastSaved();$('saveState').textContent='✓ gespeichert';clearTimeout(saveTimer);saveTimer=setTimeout(()=>$('saveState').textContent='',2500)}
 function sel(id,opts,cur,attrs=''){return `<select id="${id}" ${attrs}>${opts.map(([v,t])=>`<option value="${esc(v)}"${String(v)===String(cur??'')?' selected':''}>${esc(t)}</option>`).join('')}</select>`}
@@ -29,7 +32,7 @@ function chk(id,label,on,help){return `<label class="c"><input type="checkbox" i
 const help=t=>`<span class="help" title="${esc(t)}">?</span>`;
 
 /* Dialog statt prompt/confirm */
-function dialog({title,text='',fields=[],ok='OK',cancel='Abbrechen',danger=false}){
+function dialog({title,text='',fields=[],ok='OK',cancel='Abbrechen',alt='',danger=false}){
   return new Promise(res=>{
     const d=$('dlg');let done=false;const fin=v=>{if(done)return;done=true;if(d.open)d.close();res(v)};
     const fh=f=>{
@@ -37,16 +40,17 @@ function dialog({title,text='',fields=[],ok='OK',cancel='Abbrechen',danger=false
       if(f.type==='select')return lab+sel('dlg_'+f.id,f.options,f.value);
       if(f.type==='checkbox')return `<label class="c"><input type="checkbox" id="dlg_${f.id}"${f.value?' checked':''}> ${esc(f.label)}</label>`;
       if(f.type==='file')return lab+`<input type="file" id="dlg_${f.id}" accept="${esc(f.accept||'')}">`;
-      return lab+`<input id="dlg_${f.id}" value="${esc(f.value??'')}" placeholder="${esc(f.placeholder||'')}" ${f.type==='number'?'inputmode="decimal"':''}>`;
+      return lab+`<input id="dlg_${f.id}"${f.type==='date'?' type="date"':''} value="${esc(f.value??'')}" placeholder="${esc(f.placeholder||'')}" ${f.type==='number'?'inputmode="decimal"':''}>`;
     };
     d.innerHTML=`<form><h3>${esc(title)}</h3>${text?`<p class="mut" style="font-size:13px">${text}</p>`:''}${fields.map(fh).join('')}
-      <div class="err" id="dlgErr"></div><div class="dlgbtns">${cancel?`<button type="button" id="dlgNo">${esc(cancel)}</button>`:''}<button class="${danger?'danger':'pri'}">${esc(ok)}</button></div></form>`;
+      <div class="err" id="dlgErr"></div><div class="dlgbtns">${cancel?`<button type="button" id="dlgNo">${esc(cancel)}</button>`:''}${alt?`<button type="button" id="dlgAlt">${esc(alt)}</button>`:''}<button class="${danger?'danger':'pri'}">${esc(ok)}</button></div></form>`;
     const form=d.querySelector('form');
     form.onsubmit=e=>{e.preventDefault();const v={};
       for(const f of fields){const el=$('dlg_'+f.id);v[f.id]=f.type==='checkbox'?el.checked:f.type==='file'?el.files[0]:el.value.trim();
         if(f.required&&!v[f.id]){$('dlgErr').textContent=`Bitte „${f.label}“ angeben.`;el.focus();return}}
       fin(v)};
     if($('dlgNo'))$('dlgNo').onclick=()=>fin(null);
+    if($('dlgAlt'))$('dlgAlt').onclick=()=>fin({alt:true});
     d.oncancel=e=>{e.preventDefault();fin(null)};
     d.showModal();const first=d.querySelector('input:not([type=checkbox]),select');if(first){first.focus();if(first.select)first.select()}
   });
@@ -350,8 +354,9 @@ function showSub(k){
 $('renBtn').onclick=async()=>{const f=FIELDS.find(x=>x.id===SEL)||{};
   const v=await dialog({title:'Name und Ort',fields:[{id:'n',label:'Name',value:DETAIL.name,required:true},{id:'p',label:'Ort/Gemarkung (optional)',value:f.place||'',placeholder:'z. B. Altenweddingen'}],ok:'Speichern'});if(!v)return;
   try{await post('/api/fields/'+SEL,{name:v.n,place:v.p});saved();await refresh(false);await loadDetail(false)}catch(e){fail(e)}};
-$('delBtn').onclick=async()=>{if(!await confirmDlg('Schlag löschen?',`„${esc(DETAIL.name)}“ mit Plan und Bodenproben wird gelöscht. Die automatische Sicherung von heute (Betrieb → Datensicherung) enthält ihn noch.`,'Löschen',true))return;
-  try{await api('/api/fields/'+SEL,{method:'DELETE'});toast('Schlag gelöscht');$('backBtn').click();await refresh(false)}catch(e){fail(e)}};
+$('delBtn').onclick=async()=>{if(!await confirmDlg('Schlag löschen?',`„${esc(DETAIL.name)}“ mit Plan und Bodenproben wird gelöscht. Vorher wird automatisch eine Sicherung angelegt (Betrieb → Datensicherung → Automatische Sicherungen).`,'Löschen',true))return;
+  try{await FFK.persist.snapshot(STORE.data,'loeschen')}catch(e){fail(new Error('Nicht gelöscht: Die Sicherung davor ist fehlgeschlagen ('+(e.message||e)+').'));return}
+  try{await api('/api/fields/'+SEL,{method:'DELETE'});toast('Schlag gelöscht – der Stand davor ist gesichert');$('backBtn').click();await refresh(false)}catch(e){fail(e)}};
 $('geomBtn').onclick=startEdit;
 $('printBtn').onclick=()=>{showSub('plan');setTimeout(()=>window.print(),50)};
 window.addEventListener('beforeprint',()=>{if(SEL)showSub('plan')});
@@ -527,6 +532,7 @@ function renderCycles(){
     h+=`<div class="card cycle"><div class="head">${c.score==null?'':`<span class="badge" style="background:${col}" title="Fruchtfolge-Bewertung 0–100">${c.score}</span>`}
       <div style="flex:1"><b>${esc(c.title)}</b> <span class="mut">${g?'Jahr':'Ernte'} ${c.year}${c.forecast?' · Vorschau':''}</span></div></div>
       ${c.reasons.slice(0,2).map(r=>`<div class="mut">${esc(r)}</div>`).join('')}
+      ${c.gloez?`<div class="note">${esc(c.gloez)}</div>`:''}
       ${c.warnings.length?`<details${ci===0?'':' '}><summary class="mut">⚠ ${c.warnings.length} Hinweis${c.warnings.length>1?'e':''}</summary>${c.warnings.map(w=>`<div class="note">${esc(w)}</div>`).join('')}</details>`:''}
       ${ci===0&&nextId?'<div class="mut noprint" style="margin:6px 0 2px">Grün markiert: nächste offene Arbeit. Details beim Darüberfahren.</div>':''}<table><thead><tr><th style="width:26px"></th><th>Arbeit</th><th>Zeitraum</th><th class="num">Std.</th></tr></thead>`;
     for(const t of c.tasks){
@@ -539,20 +545,53 @@ function renderCycles(){
       <td class="dt">${fmt(t.start)}<br><span class="mut">bis ${fmt(t.finish)}</span></td>
       <td class="num">${t.hours!=null?(c.forecast?num(t.hours):`<button class="link" data-mach="${esc(t.id)}" title="Arbeitsbreite, Geschwindigkeit, Wirkungsgrad ändern">${num(t.hours)}</button>`):''}</td></tr>`;
     }
-    h+='</table></div>';
+    h+=`</table>${ci===0?closeHtml(d,c,g):''}</div>`;
   }
   box.innerHTML=h;
+  if($('closeBtn'))$('closeBtn').onclick=closeSeason;
   box.querySelectorAll('[data-done]').forEach(e=>e.onchange=()=>mark({task_id:e.dataset.done,done:e.checked}));
   box.querySelectorAll('[data-skip]').forEach(e=>e.onclick=()=>{const t=d.cycles[0].tasks.find(x=>x.id===e.dataset.skip);mark({task_id:t.id,skipped:!t.skipped})});
   box.querySelectorAll('[data-mach]').forEach(e=>e.onclick=async()=>{
     const t=d.cycles[0].tasks.find(x=>x.id===e.dataset.mach),m=t.machine||{};
     const v=await dialog({title:'Maschine: '+t.label,text:'Stunden = Fläche ÷ (Breite × Geschwindigkeit ÷ 10 × Wirkungsgrad).',
-      fields:[{id:'w',label:'Arbeitsbreite (m)',value:num(m.width,1),type:'number'},{id:'s',label:'Geschwindigkeit (km/h)',value:num(m.speed,1),type:'number'},{id:'f',label:'Wirkungsgrad (%)',value:num(m.efficiency,0),type:'number'}],ok:'Speichern'});
-    if(!v)return;const p=x=>parseFloat(String(x).replace(/\./g,'').replace(',','.'));
-    try{await post(`/api/fields/${SEL}/machine`,{task_id:t.id,width:p(v.w),speed:p(v.s),efficiency:p(v.f)});saved();await loadDetail(false)}catch(err){fail(new Error('Werte ungültig (Breite/Geschwindigkeit 0,1–100, Wirkungsgrad 1–100)'))}
+      fields:[{id:'w',label:'Arbeitsbreite (m)',value:deNum(m.width),type:'number'},{id:'s',label:'Geschwindigkeit (km/h)',value:deNum(m.speed),type:'number'},{id:'f',label:'Wirkungsgrad (%)',value:deNum(m.efficiency),type:'number'},
+        ...(FFK.workload.groupOf(t.kind)?[{id:'farm',label:'Für alle Schläge verwenden (Maschine des Betriebs)',type:'checkbox'}]:[])],ok:'Speichern'});
+    if(!v)return;const p=x=>FFK.util.parseDe(x);
+    try{await post(`/api/fields/${SEL}/machine`,{task_id:t.id,kind:t.kind,farm:!!v.farm,width:p(v.w),speed:p(v.s),efficiency:p(v.f)});saved();
+      if(v.farm){SET=await api('/api/settings');fillSettings()}
+      await loadDetail(false)}catch(err){fail(new Error('Werte ungültig (Breite/Geschwindigkeit 0,1–100, Wirkungsgrad 1–100)'))}
   });
 }
 async function mark(b){try{await post(`/api/fields/${SEL}/task`,b);saved();await loadDetail(false)}catch(e){fail(e)}}
+
+/* --- Anbaujahr abschließen --- */
+/* Knopf unter dem laufenden Arbeitsplan; hervorgehoben, sobald geerntet ist bzw. das Planjahr vorbei ist. */
+function closeHtml(d,c,g){
+  const over=g?c.year<new Date().getFullYear():c.tasks.some(t=>t.id==='harvest'&&t.done);
+  return `<div class="noprint" style="margin-top:8px">${over?`<div class="info">${g?`Der Plan steht noch auf ${c.year}.`:'Die Ernte ist abgehakt.'} Jetzt abschließen, damit der nächste Arbeitsplan beginnt.</div>`:''}
+    <button type="button" id="closeBtn"${over?' class="pri"':''}>${g?`Jahr ${c.year} abschließen …`:'Anbaujahr abschließen …'}</button></div>`;
+}
+async function closeSeason(){
+  await saving;
+  const d=DETAIL,fid=SEL,c=d.cycles[0],g=d.kind==='gruenland';
+  if(!c)return;
+  let body={};
+  if(g){
+    if(!await confirmDlg(`Jahr ${c.year} abschließen?`,`Der Jahresplan ${c.year+1} beginnt, die abgehakten Arbeiten werden zurückgesetzt. Vorher wird eine Sicherung angelegt.`,'Abschließen'))return;
+  }else{
+    const harvest=c.tasks.find(t=>t.id==='harvest');
+    const rot=(d.plan&&d.plan.rotation)||[],crop=FFK.crops.crop(c.crop);
+    const v=await dialog({title:'Anbaujahr abschließen',text:`${harvest&&!harvest.done?'<b>Die Ernte ist noch nicht abgehakt.</b><br>':''}<b>${esc(c.title)}</b> wird zur Vorfrucht und kommt in die Anbauhistorie. Der Arbeitsplan beginnt neu. Vorher wird eine Sicherung angelegt.`,
+      fields:[{id:'date',label:'Geerntet bzw. abgeschlossen am',type:'date',value:(harvest&&harvest.done_at)||today(),required:true},
+        {id:'next',label:'Nächste Kultur',type:'select',options:[['','– bitte wählen –'],...cropOptions(false)],value:rot[0]||(crop&&crop.group==='grass'?c.crop:''),required:true}],ok:'Abschließen'});
+    if(!v)return;body={date:v.date,next:v.next};
+    if(body.date>today()){fail(new Error('Das Datum liegt in der Zukunft.'));return}
+  }
+  try{await FFK.persist.snapshot(STORE.data,'saisonwechsel')}
+  catch(e){fail(new Error('Nicht abgeschlossen: Die Sicherung davor ist fehlgeschlagen ('+(e.message||e)+').'));return}
+  try{await post(`/api/fields/${fid}/close`,body);saved();await refresh(false);await loadDetail(true);toast(g?`Jahresplan ${c.year+1} angelegt`:'Neues Anbaujahr angelegt')}
+  catch(e){fail(e)}
+}
 
 /* --- Empfehlung --- */
 const SITE_FLAGS=[['irrigation','Beregnung möglich'],['waterlogging','Staunässe / hoher Grundwasserstand'],['erosion','Hanglage / erosionsgefährdet'],['stones','Steiniger Boden'],
@@ -585,7 +624,7 @@ function updateSlots(){
   s.value=slots.some(x=>String(x[0])===cur)?cur:'0';$('slotBox').hidden=slots.length<2;
 }
 const recSiteFilled=()=>!!($('stType')&&($('stType').value||(DETAIL.soil||[]).length||$('stAz').value||$('stPr').value));
-function siteBody(){const v=id=>$(id).value.trim();const b={soil_type:v('stType'),ackerzahl:v('stAz'),ph:v('stPh'),precip:v('stPr'),temp:v('stT'),elevation:v('stEl')};
+function siteBody(){const v=id=>$(id).value.trim();const b={soil_type:v('stType'),ackerzahl:numIn(v('stAz')),ph:numIn(v('stPh')),precip:numIn(v('stPr'),true),temp:numIn(v('stT')),elevation:numIn(v('stEl'),true)};
   for(const [k] of SITE_FLAGS)b[k]=$('st_'+k).checked;return b}
 function centroid(geom){const ring=(geom.type==='Polygon'?geom.coordinates[0]:geom.coordinates[0][0]).slice(0,-1);
   return [ring.reduce((a,c)=>a+c[1],0)/ring.length,ring.reduce((a,c)=>a+c[0],0)/ring.length]}
@@ -679,7 +718,7 @@ function renderSoil(){
 }
 function renderSoilList(){
   const box=$('soilList');if(!box)return;const s=DETAIL.soil||[];
-  box.innerHTML=s.length?`<table><tr><th>Datum</th><th>pH</th><th>P/K/Mg</th><th>Kalk</th><th></th></tr>${s.map((x,i)=>`<tr><td>${fmt(x.date)}</td><td>${x.ph??'–'}</td><td>${x.p_class||'–'} / ${x.k_class||'–'} / ${x.mg_class||'–'}</td><td>${x.lime_need??'–'}</td><td><button class="link" data-sdel="${i}">löschen</button></td></tr>`).reverse().join('')}</table>
+  box.innerHTML=s.length?`<table><tr><th>Datum</th><th>pH</th><th>P/K/Mg</th><th>Kalk</th><th></th></tr>${s.map((x,i)=>`<tr><td>${fmt(x.date)}</td><td>${esc(deNum(x.ph)||'–')}</td><td>${esc(x.p_class||'–')} / ${esc(x.k_class||'–')} / ${esc(x.mg_class||'–')}</td><td>${esc(deNum(x.lime_need)||'–')}</td><td><button class="link" data-sdel="${i}">löschen</button></td></tr>`).reverse().join('')}</table>
     <div class="mut">Die neueste Probe steuert Kalk-, P-, K- und Mg-Arbeiten im Plan und liefert Bodenart/pH für die Empfehlung.</div>`
     :'<div class="mut">Noch keine Probe. Der Plan enthält einen Probetermin als ersten Schritt.</div>';
   box.querySelectorAll('[data-sdel]').forEach(e=>e.onclick=async()=>{if(!await confirmDlg('Probe löschen?','Die Bodenprobe wird entfernt.','Löschen',true))return;
@@ -715,14 +754,39 @@ function renderHerd(){
 function fillSettings(){
   const dm=v=>v?v.slice(3)+'.'+v.slice(0,2)+'.':'';
   $('land').value=SET.land||'';$('shS').value=dm(SET.shift_start);$('shE').value=dm(SET.shift_end);$('rdS').value=dm(SET.red_start);$('rdE').value=dm(SET.red_end);
-  $('animOn').checked=SET.animals_enabled;ANIMALS=SET.animals.map(a=>({...a}));
+  $('animOn').checked=SET.animals_enabled;ANIMALS=SET.animals.map(a=>({...a,count:deNum(a.count),n_per_animal:deNum(a.n_per_animal)}));
   for(const [id,k] of Object.entries(FARM_FLAGS))$(id).checked=!!SET[k];
-  renderLand();renderAnimals();renderHerd();
+  renderLand();renderAnimals();renderHerd();renderPark();
+}
+/* Maschinen des Betriebs: eine Zeile je Gerät, leer = Richtwert. */
+function renderPark(){
+  const W=FFK.workload,park=SET.machines||{};
+  $('parkTbl').innerHTML='<tr><th>Gerät</th><th>Breite m</th><th>km/h</th><th>Wirkg. %</th></tr>'+W.PARK.map(([title,kinds],i)=>{
+    const v=park[kinds[0]],d=W.DEFAULTS[kinds[0]];
+    const cell=(k,n,label)=>`<td><input data-pk="${i}" data-pv="${k}" inputmode="decimal" value="${v?esc(deNum(v[k])):''}" placeholder="${esc(deNum(d[n]))}" aria-label="${esc(title+': '+label)}"></td>`;
+    return `<tr><td>${esc(title)}</td>${cell('width',0,'Breite in Metern')}${cell('speed',1,'Geschwindigkeit')}${cell('efficiency',2,'Wirkungsgrad')}</tr>`}).join('');
+  const n=W.PARK.filter(([,k])=>park[k[0]]).length;
+  $('parkSum').textContent=n?(n===1?'1 eigenes Gerät eingetragen':`${n} eigene Geräte eingetragen`):'Geräte eintragen';
+  $('parkTbl').querySelectorAll('input').forEach(e=>e.onchange=()=>savePark(+e.dataset.pk));
+}
+async function savePark(i){
+  const W=FFK.workload,[title,kinds]=W.PARK[i],d=W.DEFAULTS[kinds[0]];
+  const inputs=['width','speed','efficiency'].map(k=>$('parkTbl').querySelector(`[data-pk="${i}"][data-pv="${k}"]`));
+  const park={...(SET.machines||{})};
+  if(inputs.every(e=>!e.value.trim()))for(const k of kinds)delete park[k];
+  else{
+    const [width,speed,efficiency]=inputs.map((e,n)=>e.value.trim()?FFK.util.parseDe(e.value):d[n]);
+    if(!W.valid({width,speed,efficiency})){fail(new Error(`${title}: Werte ungültig (Breite/Geschwindigkeit 0,1–100, Wirkungsgrad 1–100). Nicht gespeichert.`));return}
+    for(const k of kinds)park[k]={width,speed,efficiency};
+  }
+  try{SET=await post('/api/settings',{machines:park});saved();
+    const n=W.PARK.filter(([,k])=>(SET.machines||{})[k[0]]).length;$('parkSum').textContent=n?(n===1?'1 eigenes Gerät eingetragen':`${n} eigene Geräte eingetragen`):'Geräte eintragen';
+    if(SEL)await loadDetail(false)}catch(e){fail(e)}
 }
 async function saveSettings(){
   const flags=Object.fromEntries(Object.entries(FARM_FLAGS).map(([id,k])=>[k,$(id).checked]));
   try{SET=await post('/api/settings',{land:$('land').value,shift_start:$('shS').value,shift_end:$('shE').value,red_start:$('rdS').value,red_end:$('rdE').value,
-    animals_enabled:$('animOn').checked,animals:ANIMALS.filter(a=>a.name),...flags});saved();renderHerd();renderLand();renderOnboard();
+    animals_enabled:$('animOn').checked,animals:ANIMALS.filter(a=>a.name).map(a=>({...a,count:numIn(a.count,true),n_per_animal:numIn(a.n_per_animal)})),...flags});saved();renderHerd();renderLand();renderOnboard();
     if($('recOut'))$('recOut').dataset.done='';}catch(e){fail(e)}
 }
 function initSettings(){
@@ -735,10 +799,11 @@ function initSettings(){
 async function loadBackups(){
   renderFileCard();
   try{const i=await api('/api/info');
-    $('backupList').innerHTML=i.backups.length?`<table>${i.backups.map(b=>`<tr><td>${esc(b.name.replace('daten-','').replace('.json','').replace('-vor-wiederherstellung',' (vor Wiederherstellung)'))}</td><td class="mut">${esc(b.changed)}</td><td><button class="link" data-rb="${esc(b.name)}">wiederherstellen</button></td></tr>`).join('')}</table>`:'<div class="mut">Noch keine Sicherung (entsteht täglich beim ersten Öffnen, sobald Schläge angelegt sind).</div>';
-    $('backupList').querySelectorAll('[data-rb]').forEach(b=>b.onclick=async()=>{
-      try{const data=await FFK.persist.readBackup(b.dataset.rb),old=isOlder(data);
-        if(!await confirmDlg(old?'Älteren Stand wiederherstellen?':'Sicherung wiederherstellen?',old?olderText(data,'Sicherung'):`Alle aktuellen Daten werden durch die Sicherung „${esc(b.dataset.rb)}“ ersetzt. Der jetzige Stand wird vorher gesichert.`+stampRows(data,'Sicherung'),'Wiederherstellen',true))return;const r=await post('/api/restore-backup',{name:b.dataset.rb});toast(`Wiederhergestellt: ${r.fields} Schläge`);await reloadAll()}catch(e){fail(e)}});
+    $('backupList').innerHTML=i.backups.length?`<table>${i.backups.map((b,n)=>`<tr><td>${esc(b.changed)}</td><td class="mut">${esc(b.kind)}</td><td><button class="link" data-rb="${n}">wiederherstellen</button></td></tr>`).join('')}</table>`:'<div class="mut">Noch keine Sicherung (entsteht täglich beim ersten Öffnen, sobald Schläge angelegt sind).</div>';
+    $('backupList').querySelectorAll('[data-rb]').forEach(el=>el.onclick=async()=>{
+      const b=i.backups[+el.dataset.rb];
+      try{const data=await FFK.persist.readBackup(b.name),old=isOlder(data);
+        if(!await confirmDlg(old?'Älteren Stand wiederherstellen?':'Sicherung wiederherstellen?',old?olderText(data,'Sicherung'):`Alle aktuellen Daten werden durch die Sicherung vom ${esc(b.changed)} (${esc(b.kind)}) ersetzt. Der jetzige Stand wird vorher gesichert.`+stampRows(data,'Sicherung'),'Wiederherstellen',true))return;const r=await post('/api/restore-backup',{name:b.name});toast(`Wiederhergestellt: ${r.fields} Schläge`);await reloadAll()}catch(e){fail(e)}});
   }catch(e){}
 }
 $('restoreBtn').onclick=async()=>{
@@ -767,35 +832,95 @@ function renderFileCard(){
     <div class="actions" style="margin-top:8px"><button class="pri" id="fileNew">Datendatei anlegen …</button><button id="fileOpen">Vorhandene Datendatei öffnen …</button></div>`}
   else if(st.permission!=='granted'){box.innerHTML=`<div class="note">Datendatei „${esc(st.name)}“: Der Browser fragt nach jedem Neustart einmal nach der Erlaubnis.</div>
     <div class="actions" style="margin-top:8px"><button class="pri" id="fileGrant">Zugriff erlauben</button><button id="fileUnlink">Verknüpfung lösen</button></div>`}
+  else if(st.conflict){box.innerHTML=`<div class="note">„${esc(st.name)}“ wurde an anderer Stelle geändert und wird gerade nicht beschrieben.</div>
+    <div class="actions" style="margin-top:8px"><button class="pri" id="fileResolve">Stände abgleichen …</button><button id="fileUnlink">Verknüpfung lösen</button></div>`}
   else{box.innerHTML=`<div class="info">✓ Jede Änderung wird automatisch in <b>${esc(st.name)}</b> gespeichert.</div>
     <div class="actions" style="margin-top:8px"><button id="fileOpen">Andere Datendatei öffnen …</button><button id="fileUnlink">Verknüpfung lösen</button></div>`}
   const on=(id,fn)=>{if($(id))$(id).onclick=fn};
-  on('fileNew',async()=>{try{await P.createFile(STORE.data);toast('Datendatei angelegt – Änderungen werden jetzt automatisch gespeichert.');renderFileCard();renderOnboard();updateFileBanner()}catch(e){if(e.name!=='AbortError')fail(e)}});
-  on('fileOpen',async()=>{try{const data=await P.openFile();
-      if(data&&data.fields){const old=isOlder(data);
-        if(await dialog({title:old?'Älteren Stand aus der Datei laden?':'Daten aus der Datei laden?',ok:old?'Trotzdem Datei laden':'Datei laden',cancel:'Browser-Stand behalten',danger:true,
-          text:(old?olderText(data,'Datei'):`Die Datei enthält ${data.fields.length} Schläge. Sollen sie die Daten im Browser ersetzen? Der jetzige Stand wird vorher gesichert.`+stampRows(data,'Datei'))+'<br><br>„Browser-Stand behalten“ überschreibt die Datei mit den Browser-Daten.'})){
-        await FFK.persist.backupBeforeRestore(STORE.data);STORE.replace(data);await reloadAll();toast('Daten aus der Datei geladen')}
-        else{FFK.persist.save(STORE.data,false);toast('Datei verknüpft – sie enthält jetzt den Browser-Stand.')}}
-      else{FFK.persist.save(STORE.data,false);toast('Datei verknüpft')}
-      renderFileCard();renderOnboard();updateFileBanner()}catch(e){if(e.name!=='AbortError')fail(e)}});
+  const done=()=>{renderFileCard();renderOnboard();updateFileBanner()};
+  on('fileNew',async()=>{try{await P.createFile(STORE.data);toast('Datendatei angelegt – Änderungen werden jetzt automatisch gespeichert.');done()}catch(e){if(e.name!=='AbortError')fail(e)}});
+  on('fileOpen',async()=>{try{const {handle,data}=await P.openFile();
+      const empty=!STORE.data.fields.length&&!STORE.data.farm;
+      if(data&&!empty){const old=isOlder(data);
+        const v=await dialog({title:old?'Älteren Stand aus der Datei laden?':'Daten aus der Datei laden?',ok:old?'Trotzdem Datei laden':'Datei laden',alt:'Browser-Stand behalten',danger:true,
+          text:(old?olderText(data,'Datei'):`Die Datei enthält ${data.fields.length} Schläge. Sollen sie die Daten im Browser ersetzen?`+stampRows(data,'Datei'))
+            +'<br><br>„Browser-Stand behalten“ schreibt die Browser-Daten in die Datei. Der jeweils andere Stand wird vorher gesichert.'});
+        if(!v)return;
+        if(v.alt){await P.snapshot(data,'dateiabgleich');await P.linkFile(handle,data);await P.save(STORE.data,false);toast('Datei verknüpft – sie enthält jetzt den Browser-Stand.')}
+        else{FFK.store.checkData(data);await P.linkFile(handle,data);await loadFromFile(data);toast('Daten aus der Datei geladen')}}
+      else if(data){FFK.store.checkData(data);await P.linkFile(handle,data);await loadFromFile(data);toast('Daten aus der Datei geladen')}
+      else{await P.linkFile(handle,null);await P.save(STORE.data,false);toast('Datei verknüpft')}
+      done()}catch(e){if(e.name!=='AbortError')fail(e)}});
   on('fileGrant',grantFile);
-  on('fileUnlink',async()=>{if(!await confirmDlg('Verknüpfung lösen?','Die Datei bleibt auf dem PC erhalten, wird aber nicht mehr aktualisiert.','Lösen'))return;await P.unlink();renderFileCard();renderOnboard();updateFileBanner()});
+  on('fileResolve',showConflict);
+  on('fileUnlink',async()=>{if(!await confirmDlg('Verknüpfung lösen?','Die Datei bleibt auf dem PC erhalten, wird aber nicht mehr aktualisiert.','Lösen'))return;await P.unlink();done()});
+}
+/* Stand der Datei übernehmen; der bisherige Browser-Stand wird vorher gesichert. */
+async function takeFile(data){
+  FFK.store.checkData(data);FFK.store.migrateCover(data);
+  await FFK.persist.snapshot(STORE.data,'dateiabgleich');
+  STORE.adopt(data);await FFK.persist.acceptFile(data);await FFK.persist.save(STORE.data,false);
+  localStorage.removeItem('ffk_demo');
+}
+async function loadFromFile(data){await takeFile(data);await reloadAll()}
+async function syncFile(){
+  const r=await FFK.persist.compareFile(STORE.data);
+  if(r.action==='load'){await loadFromFile(r.file);toast('Neuerer Stand aus der Datendatei geladen')}
+  else if(r.action==='write')await FFK.persist.save(STORE.data,false);
+  else if(r.action==='conflict')await showConflict();
+}
+let conflictOpen=false;
+async function showConflict(){
+  const file=FFK.persist.conflictData();if(!file||conflictOpen||$('dlg').open||mode)return;
+  conflictOpen=true;
+  try{
+    const v=await dialog({title:'Datei und Browser unterscheiden sich',
+      text:'Die Datendatei wurde an anderer Stelle geändert (z. B. auf einem zweiten PC), und auch hier gibt es einen eigenen Stand. Welcher soll gelten? Der andere bleibt unter „Automatische Sicherungen“ erhalten.'+stampRows(file,'Datei'),
+      ok:'Datei laden',alt:'Browser-Stand behalten',cancel:'Später',danger:true});
+    if(v&&v.alt){await FFK.persist.snapshot(file,'dateiabgleich');await FFK.persist.acceptFile(file);await FFK.persist.save(STORE.data,false);toast('Die Datei enthält jetzt den Browser-Stand.')}
+    else if(v){await loadFromFile(file);toast('Daten aus der Datei geladen')}
+  }catch(e){fail(e)}finally{conflictOpen=false;renderFileCard();updateFileBanner()}
 }
 async function grantFile(){
-  try{const data=await FFK.persist.reconnect();
-    if(data&&data.fields&&(FFK.persist.modified(data)||'')>(FFK.persist.modified(STORE.data)||'')){await FFK.persist.backupBeforeRestore(STORE.data);STORE.replace(data);await reloadAll();toast('Neuerer Stand aus der Datendatei geladen')}
-    else if(FFK.persist.status().permission==='granted'){FFK.persist.save(STORE.data,false)}
-    renderFileCard();updateFileBanner()}catch(e){fail(e)}
+  try{if(await FFK.persist.reconnect())await syncFile();renderFileCard();updateFileBanner()}catch(e){fail(e)}
 }
 function updateFileBanner(){
   const st=FFK.persist.status(),b=$('fileBanner');
-  b.hidden=!(st.linked&&st.permission!=='granted');
-  if(!b.hidden){b.innerHTML=`<span>Datendatei „${esc(st.name)}“ ist noch nicht verbunden.</span><button class="pri" id="bannerGrant">Verbinden</button>`;$('bannerGrant').onclick=grantFile}
+  b.hidden=!(st.linked&&(st.permission!=='granted'||st.conflict));
+  if(b.hidden)return;
+  if(st.permission!=='granted'){b.innerHTML=`<span>Datendatei „${esc(st.name)}“ ist noch nicht verbunden.</span><button class="pri" id="bannerGrant">Verbinden</button>`;$('bannerGrant').onclick=grantFile}
+  else{b.innerHTML=`<span>„${esc(st.name)}“ wurde an anderer Stelle geändert und wird gerade nicht beschrieben.</span><button class="pri" id="bannerResolve">Abgleichen</button>`;$('bannerResolve').onclick=()=>{stopModes();showConflict()}}
 }
 
-/* ---------- Arbeitszeit ---------- */
+/* ---------- Arbeit: anstehende Arbeiten ---------- */
+let AG_UNDO=null;
+async function loadAgenda(){
+  const days=+$('agDays').value||14;
+  const a=await api('/api/agenda?days='+days);
+  const row=(x,i)=>`<div class="ag">${x.forecast?'<span class="agbox"></span>':`<input type="checkbox" data-ag="${i}" title="erledigt" aria-label="${esc(x.label+' – '+x.name)} erledigt">`}
+    <div><b>${esc(x.label)}</b>${x.optional?'<span class="opt">bei Bedarf</span>':''}${x.forecast?'<span class="opt">Vorschau</span>':''}
+      <div class="mut"><button class="link" data-open="${esc(x.field)}">${esc(x.name)}</button> · ${esc(x.crop)} · ${fmt(x.start)} bis ${fmt(x.finish)}${x.hours!=null?' · '+num(x.hours)+' h':''}</div>
+      ${x.note?`<div class="note">⚠ ${esc(x.note)}</div>`:''}</div></div>`;
+  const late=a.items.map((x,i)=>x.overdue?row(x,i):'').join(''),soon=a.items.map((x,i)=>x.overdue?'':row(x,i)).join('');
+  const h=a.items.reduce((s,x)=>s+(x.hours||0),0);
+  $('agenda').innerHTML=(AG_UNDO?`<div class="info">Erledigt: ${esc(AG_UNDO.label)} (${esc(AG_UNDO.name)}) <button class="link" id="agUndo">rückgängig</button></div>`:'')+
+    (a.close.length?`<div class="info">Geerntet? Anbaujahr abschließen: ${a.close.map(c=>`<button class="link" data-open="${esc(c.field)}">${esc(c.name)}</button>`).join(', ')}</div>`:'')+
+    (late?`<h4 class="agh late">Überfällig</h4>${late}`:'')+
+    (soon?`<h4 class="agh">In den nächsten ${days} Tagen</h4>${soon}`:'')+
+    (a.items.length?`<div class="mut" style="margin-top:6px">${a.items.length} Arbeiten · ca. ${num(h)} Maschinenstunden</div>`
+      :`<div class="mut" style="margin-top:8px">${FIELDS.some(f=>f.target)?`In den nächsten ${days} Tagen steht nichts an.`:'Noch kein Arbeitsplan. Wähle bei einem Schlag Vorfrucht und Kultur.'}</div>`);
+  $('agenda').querySelectorAll('[data-open]').forEach(e=>e.onclick=()=>select(e.dataset.open,'plan'));
+  $('agenda').querySelectorAll('[data-ag]').forEach(e=>e.onchange=async()=>{
+    const x=a.items[+e.dataset.ag];e.disabled=true;
+    try{await post(`/api/fields/${x.field}/task`,{task_id:x.task_id,done:true});AG_UNDO=x;saved();await loadWork()}catch(err){fail(err)}});
+  if($('agUndo'))$('agUndo').onclick=async()=>{
+    try{await post(`/api/fields/${AG_UNDO.field}/task`,{task_id:AG_UNDO.task_id,done:false});AG_UNDO=null;saved();await loadWork()}catch(e){fail(e)}};
+}
+$('agDays').onchange=()=>loadAgenda().catch(fail);
+
+/* ---------- Arbeit: Maschinenstunden ---------- */
 async function loadWork(){
+  loadAgenda().catch(fail);
   const y=+$('year').value||new Date().getFullYear();
   try{const w=await api('/api/workload?year='+y);const vals=Object.values(w.months),max=Math.max(1,...vals),tot=vals.reduce((a,b)=>a+b,0);
     $('work').innerHTML=`<table>${MONTHS.map((m,i)=>{const v=w.months[i+1];return `<tr><td style="width:40px">${m}</td><td style="width:70px" class="num">${num(v)} h</td><td><div class="bar" style="width:${v/max*100}%"></div></td></tr>`}).join('')}
@@ -831,7 +956,8 @@ const HOOKS={
 FFK.persist.onError(e=>toast('Speichern in die Datendatei fehlgeschlagen: '+(e.message||e)+' – die Daten sind im Browser gesichert.',true));
 FFK.persist.onExternalChange(async()=>{
   /* In einem anderen Fenster des Planers wurde gespeichert: Stand übernehmen. */
-  const data=await FFK.persist.load();if(!data)return;FFK.store.migrateCover(data);STORE.data=data;
+  let data=null;try{data=await FFK.persist.load()}catch(e){return fail(e)}
+  if(!data)return;FFK.store.migrateCover(data);STORE.data=data;
   if(mode||$('dlg').open){return}
   renderLastSaved();const sel=SEL,sub=SUB;SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(false);
   if(sel&&STORE.field(sel)){SEL=sel;SUB=sub;await loadDetail(true)}else if(sel){$('backBtn').click()}
@@ -840,17 +966,24 @@ window.addEventListener('beforeunload',e=>{if(FFK.persist.busy()){e.preventDefau
 (async()=>{
   try{
     const y=new Date().getFullYear();$('year').innerHTML=[y-1,y,y+1,y+2,y+3].map(v=>`<option${v===y?' selected':''}>${v}</option>`).join('');$('year').onchange=loadWork;
-    let data=await FFK.persist.load();
+    let data=null;
+    try{data=await FFK.persist.load()}catch(e){if(e.raw===undefined)throw e;return await showRescue(e.raw,null)}
+    if(data&&FFK.store.inspect(data).length)return await showRescue(JSON.stringify(data,null,1),data);
     const fst=await FFK.persist.initFile();
+    STORE=new FFK.store.Store(data,onSave);API=FFK.api.create(STORE,HOOKS);
+    FFK.persist.dailyBackup(STORE.data).catch(()=>{});FFK.persist.requestPersistence();
+    /* Datendatei vor dem ersten eigenen Speichern vergleichen. */
     if(fst.linked&&fst.permission==='granted'){
-      try{const fd=await FFK.persist.readLinked();if(fd&&fd.fields&&(FFK.persist.modified(fd)||'')>(FFK.persist.modified(data)||'')){data=fd;setTimeout(()=>toast('Neuerer Stand aus der Datendatei geladen'),300)}}
+      try{const r=await FFK.persist.compareFile(STORE.data);
+        if(r.action==='load'){await takeFile(r.file);setTimeout(()=>toast('Neuerer Stand aus der Datendatei geladen'),300)}
+        else if(r.action==='write')await FFK.persist.save(STORE.data,false)}
       catch(e){setTimeout(()=>toast('Datendatei nicht lesbar: '+e.message,true),300)}
     }
-    STORE=new FFK.store.Store(data,onSave);API=FFK.api.create(STORE,HOOKS);
     if(FFK.store.migrateCover(STORE.data))STORE.save();
-    FFK.persist.dailyBackup(STORE.data).catch(()=>{});FFK.persist.requestPersistence();
     CAT=await api('/api/catalog');initSettings();SET=await api('/api/settings');fillSettings();await loadFarm();await refresh(true);updateFileBanner();
     if(!FIELDS.length&&FARM)map.setView([FARM.lat,FARM.lon],14);
+    FFK.persist.onConflict(()=>{updateFileBanner();renderFileCard();renderLastSaved();showConflict()});
+    showConflict();
   }catch(e){console.error(e);document.body.innerHTML=`<div style="padding:30px;font:16px system-ui;max-width:640px"><h2>Der Fruchtfolge-Planer konnte nicht starten</h2>
     <p>Der Browser-Speicher ist nicht verfügbar. Mögliche Ursachen: privates/InPrivate-Fenster, gesperrte Website-Daten oder ein sehr alter Browser.</p>
     <p>Bitte den Planer in einem normalen Fenster von <b>Microsoft Edge</b> oder <b>Google Chrome</b> öffnen.</p><p style="color:#777">${esc(e.message)}</p></div>`}

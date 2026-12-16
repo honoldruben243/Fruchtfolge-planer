@@ -1,4 +1,4 @@
-/* Automatisch erzeugt mit tools/gen_data.py – nicht von Hand ändern. */
+/* Stammdaten: Kulturen, Standortprofile, Rechtstexte. Wird von Hand gepflegt. */
 (function(G){'use strict';(G.FFK=G.FFK||{}).DATA={
  "group_names": {
   "winterCereal": "Wintergetreide",
