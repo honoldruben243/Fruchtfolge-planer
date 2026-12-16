@@ -547,6 +547,37 @@ test('Anbaujahr abschließen: Kultur wird Vorfrucht, Plan beginnt neu', () => {
   assert.strictEqual(st.closeSeason('gibtsnicht', {}), false);
 });
 
+test('Anbaujahr abschließen nach Planstart im Frühjahr: Vorfrucht bleibt in der Historie', () => {
+  const st = seasonStore({ previous: 'WHEAT', target: 'MAIZE', start: '2026-02-10', history: [{ crop: 'CANOLA', year: 2024 }] });
+  const id = st.data.fields[0].id;
+  assert.deepStrictEqual(norm(FFK.planner.history(FFK.planner.planFrom(st.data.fields[0].plan))),
+    [{ crop: 'CANOLA', year: 2024 }, { crop: 'WHEAT', year: 2025 }], 'Weizen im Vorjahr geerntet');
+  st.closeSeason(id, { date: '2026-10-05', next: 'WHEAT' });
+  assert.deepStrictEqual(norm(st.data.fields[0].plan.history),
+    [{ crop: 'CANOLA', year: 2024 }, { crop: 'WHEAT', year: 2025 }, { crop: 'MAIZE', year: 2026 }]);
+});
+
+test('Zweitfrucht: Grünroggen und Silomais im selben Jahr bleiben beide erhalten', () => {
+  const st = seasonStore({ previous: 'WHEAT', target: 'GREENRYE', start: '2025-08-10' });
+  const id = st.data.fields[0].id;
+  st.closeSeason(id, { date: '2026-05-10', next: 'SILAGEMAIZE' });
+  st.closeSeason(id, { date: '2026-09-25', next: 'WHEAT' });
+  assert.deepStrictEqual(norm(st.data.fields[0].plan.history),
+    [{ crop: 'WHEAT', year: 2025 }, { crop: 'GREENRYE', year: 2026 }, { crop: 'SILAGEMAIZE', year: 2026 }]);
+});
+
+test('Anbaupause zu verwandten Kulturen (Leguminosen, Kreuzblütler, Rüben)', () => {
+  const C = FFK.crops.CROPS, score = FFK.crops.rotationScore;
+  const [s1, r1] = score(C.WHEAT, C.FABA_BEAN, [{ crop: 'PEA', year: 2024 }], 2026);
+  assert.strictEqual(s1, 30);
+  assert.match(r1[0], /^Anbaupause zu verwandter Kultur nicht eingehalten: Erbsen 2024/);
+  assert.strictEqual(score(C.WHEAT, C.FABA_BEAN, [{ crop: 'PEA', year: 2021 }], 2026)[0], 85, 'Abstand reicht');
+  assert.strictEqual(score(C.WHEAT, C.CANOLA, [{ crop: 'MUSTARD', year: 2025 }], 2027)[0], 30, 'Senf vor Raps');
+  assert.strictEqual(score(C.WHEAT, C.SUGARBEET, [{ crop: 'SPINACH', year: 2025 }], 2027)[0], 30, 'Spinat vor Rüben');
+  assert.strictEqual(score(C.WHEAT, C.ALFALFA, [{ crop: 'CLOVER_GREEN', year: 2024 }], 2026)[0], 30, 'Klee vor Luzerne');
+  assert.strictEqual(score(C.WHEAT, C.WHEAT, [], 2026)[0], 5, 'gleiche Kultur bleibt strenger');
+});
+
 test('Jahr abschließen beim Grünland', () => {
   const st = new FFK.store.Store({ fields: [okField({ kind: 'gruenland', plan: { year: 2026, use: 'wiese', progress: { mow1: { done: true } } } })] });
   st.closeSeason(st.data.fields[0].id, {});
@@ -562,7 +593,13 @@ test('GLÖZ-7-Hinweis: nur bei nachweislich wiederholter Hauptkultur', () => {
   assert.deepStrictEqual(norm(notes({ ...at, previous: 'MAIZE', target: 'MAIZE', history: [{ crop: 'SILAGEMAIZE', year: 2025 }] })), [3]);
   assert.deepStrictEqual(norm(notes({ ...at, previous: 'CANOLA', target: 'WHEAT', history: [{ crop: 'WHEAT', year: 2025 }] })), [0], 'dazwischen gewechselt');
   assert.deepStrictEqual(norm(notes({ ...at, previous: 'BARLEY', target: 'SPRINGBARLEY' })), [0], 'Winter- und Sommerform zählen getrennt');
-  for (const c of ['PEA', 'CLOVER', 'RYE', 'SPINACH', 'GRASS']) assert.deepStrictEqual(norm(notes({ ...at, previous: c, target: c })), [0], c);
+  for (const c of ['CLOVER', 'ALFALFA', 'RYE', 'SPINACH', 'GRASS']) assert.deepStrictEqual(norm(notes({ ...at, previous: c, target: c })), [0], c);
+  /* § 18 Abs. 3 GAPKondV nimmt nur feinkörnige Leguminosen aus; Körnerleguminosen zählen. */
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'FABA_BEAN', target: 'FABA_BEAN', history: [{ crop: 'FABA_BEAN', year: 2025 }] })), [3], 'Ackerbohne');
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'PEA', target: 'PEA' })), [2], 'Erbse');
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'PEA', target: 'WINTERPEA' })), [0], 'Winter- und Sommererbse zählen getrennt');
+  /* Zwischenfrucht als Vorfrucht: die Hauptkultur aus der Historie zählt. */
+  assert.deepStrictEqual(norm(notes({ start: '2025-08-10', previous: 'MUSTARD', target: 'WHEAT', history: [{ crop: 'WHEAT', year: 2025 }] })), [2], 'Senf dazwischen');
   const st = seasonStore({ previous: 'WHEAT', target: 'WHEAT', start: '2026-08-10' });
   assert.match(st.detail(st.data.fields[0].id).cycles[0].gloez, /§ 18 Abs\. 2/);
 });

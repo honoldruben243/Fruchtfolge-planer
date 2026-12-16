@@ -207,7 +207,6 @@
       else pros.push([score / 10, r]);
     }
     const recent = history.filter(h => year - h.year <= 4 && h.year < year).sort((a, b) => b.year - a.year);
-    const rc = recent.filter(h => cropOf(h.crop)).map(h => CROPS[h.crop]);
     const last2 = recent.filter(h => year - h.year <= 2 && cropOf(h.crop)).map(h => CROPS[h.crop]).slice(0, 2);
     if (last2.length === 2 && last2.every(c => c.family === 'cereal' && c.group !== 'maize')) {
       if (crop.family === 'cereal' && crop.group !== 'maize') {
@@ -225,13 +224,7 @@
         cons.push([10, `Sclerotinia: Wirtspflanze (${hits.join(', ')}) stand in den letzten 3 Jahren auf der Fläche.`]);
       }
     }
-    if (crop.family === 'legume') {
-      const leg = rc.filter(c => c.family === 'legume' && c.key !== crop.key).map(c => c.title);
-      if (leg.length) {
-        score -= 12;
-        cons.push([12, `Leguminosen-Abstand zu kurz (${leg.join(', ')} in den letzten 4 Jahren): Fußkrankheiten/Leguminosenmüdigkeit.`]);
-      }
-    }
+    /* Abstand zu anderen Leguminosen prüft rotationScore (Pausengruppen). */
     if (P.missedSeason(crop, tasks, start)) {
       score -= 20;
       cons.push([20, 'Saatfenster nach der Vorfrucht in dieser Saison nicht erreichbar – Aussaat erst ein Jahr später.']);

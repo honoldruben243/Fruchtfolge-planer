@@ -540,16 +540,20 @@
     return hints;
   }
 
-  /* [{crop, year}] prüfen, doppelte Jahre zusammenfassen, max. 10 Jahre. */
+  /* [{crop, year}] prüfen, doppelte Einträge entfernen, max. 10 Einträge. Je Jahr sind mehrere Kulturen möglich
+     (z. B. Grünroggen und Silomais als Zweitfrucht); ihre Reihenfolge innerhalb des Jahres bleibt erhalten. */
   function cleanHistory(items) {
-    const out = new Map();
+    const out = [];
     for (const h of Array.isArray(items) ? items : []) {
       if (!U.isObj(h) || !cropOf(h.crop)) continue;
       let y;
       try { y = U.pyInt(h.year); } catch (e) { continue; }
-      if (y >= 1950 && y <= 2200) out.set(y, h.crop);
+      if (!(y >= 1950 && y <= 2200)) continue;
+      const i = out.findIndex(x => x.year === y && x.crop === h.crop);
+      if (i >= 0) out.splice(i, 1);
+      out.push({ crop: h.crop, year: y });
     }
-    return [...out.entries()].sort((a, b) => a[0] - b[0]).map(([y, c]) => ({ crop: c, year: y })).slice(-10);
+    return out.map((h, i) => [h, i]).sort((a, b) => a[0].year - b[0].year || a[1] - b[1]).map(x => x[0]).slice(-10);
   }
 
   function planFrom(d) {
@@ -585,12 +589,22 @@
     }
   }
 
-  /* Historie inkl. der angegebenen Vorfrucht (im Jahr des Planstarts geerntet). */
+  /* Erntejahr der Vorfrucht: das Jahr des Planstarts, wenn ihre Ernte zu diesem Zeitpunkt schon möglich war,
+     sonst das Vorjahr (z. B. Planstart im Februar nach Weizen: geerntet im Vorjahr). */
+  function previousYear(plan) {
+    const y = U.year(plan.start);
+    const c = plan.previous ? cropOf(plan.previous) : null;
+    if (!c || !c.harvest.length) return y;
+    return Math.min(...c.harvest) <= U.month(plan.start) ? y : y - 1;
+  }
+
+  /* Historie inkl. der angegebenen Vorfrucht (in ihrem Erntejahr). */
   function history(plan) {
     const h = plan.history.slice();
-    const y = U.year(plan.start);
+    const y = previousYear(plan);
     if (plan.previous && cropOf(plan.previous) && !h.some(x => x.crop === plan.previous && x.year === y)) {
       h.push({ crop: plan.previous, year: y });
+      h.sort((a, b) => a.year - b.year);
     }
     return h;
   }
@@ -717,7 +731,7 @@
 
   FFK.planner = {
     WORK_CHOICES, TILLAGE, CLASS_TXT, SEASON_DAYS, CATCH_CROPS, catchCropOf, catchCropHints, defaultOptions, optionsFrom, soilFresh, soilTasks, task, taskJson,
-    sortTasks, makeAdd, nextWindow, find, build, cleanHistory, planFrom, planJson, applyProgress, history, buildNext,
+    sortTasks, makeAdd, nextWindow, find, build, cleanHistory, planFrom, planJson, applyProgress, history, previousYear, buildNext,
     missedSeason, isStanding, nextStarts, followStart, project, slotContext, suggest,
     NUTRIENT_DISCLAIMER, NUTRIENT_PROFILE, nutrientProfile, phRange, grassNutrientCrop, nutrientSummary, nutrientHints,
   };
