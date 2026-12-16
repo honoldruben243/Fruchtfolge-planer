@@ -1,5 +1,18 @@
 # Änderungen
 
+## Version 2.3.1 – Korrekturen bei Anbauhistorie, Anbaupausen und GLÖZ 7
+
+- **Anbauhistorie:** Die Vorfrucht wird mit ihrem Erntejahr eingetragen. Beginnt ein Plan im Frühjahr (z. B.
+  Mais nach Weizen), steht der Weizen jetzt im Vorjahr. Vorher stand er im Jahr des Planstarts, und beim
+  „Anbaujahr abschließen“ wurde er von der neuen Kultur überschrieben und ging verloren.
+- Zwei Kulturen im selben Jahr (z. B. Grünroggen und Silomais als Zweitfrucht) bleiben beide in der Historie.
+- **Anbaupausen zwischen verwandten Kulturen:** Leguminosen untereinander (Erbse, Ackerbohne, Soja, Lupine,
+  Linse, Bohne, Klee, Luzerne), Kreuzblütler (Raps, Senf, Ölrettich) sowie Rüben und Spinat werden gegeneinander
+  geprüft, nicht mehr nur dieselbe Kultur. Plan, Vorschlag und Empfehlung bewerten das jetzt gleich.
+- **GLÖZ 7:** Nach § 18 Abs. 3 GAPKondV sind nur feinkörnige Leguminosen (Klee, Luzerne) ausgenommen. Erbsen,
+  Ackerbohnen, Soja, Lupinen und Linsen in Folge lösen jetzt den Hinweis aus. Steht als Vorfrucht eine
+  Zwischenfrucht, zählt die Hauptkultur aus der Historie.
+
 ## Version 2.3 – Sicherer mit den Daten, fit für das Anbaujahr 2027
 
 **Daten und Eingaben**

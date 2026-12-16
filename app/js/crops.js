@@ -64,6 +64,19 @@
   const SUGGESTABLE = Object.keys(CROPS).filter(n => !['cover', 'grass', 'greenManure'].includes(CROPS[n].group) && !CROPS[n].variant);
   const crop = name => (typeof name === 'string' && name in CROPS) ? CROPS[name] : null;
 
+  /* Anbaupause zwischen verwandten Kulturen (gemeinsame Fruchtfolgekrankheiten bzw. Schaderreger).
+     Gilt zusätzlich zur Pause derselben Kultur (`pause`). years: Mindestabstand der Erntejahre wie bei `pause`. */
+  const PAUSE_GROUPS = {
+    legume: { years: 5, crops: ['PEA', 'FABA_BEAN', 'LENTIL', 'LUPIN', 'SOYBEAN', 'GREENBEAN', 'CLOVER', 'ALFALFA'],
+      why: 'Leguminosen untereinander: Fußkrankheiten und Leguminosenmüdigkeit' },
+    brassica: { years: 4, crops: ['CANOLA', 'MUSTARD', 'OILSEEDRADISH'],
+      why: 'Kreuzblütler untereinander: Kohlhernie, Verticillium; Senf und Ölrettich zählen mit' },
+    beta: { years: 4, crops: ['SUGARBEET', 'BEETROOT', 'SPINACH'],
+      why: 'Rüben und Spinat: Rübenzystennematoden und gemeinsame Krankheiten' },
+  };
+  const PAUSE_GROUP_OF = Object.create(null);
+  for (const [g, d] of Object.entries(PAUSE_GROUPS)) for (const k of d.crops) PAUSE_GROUP_OF[k] = g;
+
   function rotationScore(prev, nxt, history, year) {
     let score = 60;
     const reasons = [];
@@ -111,9 +124,23 @@
         break;
       }
     }
+    const group = PAUSE_GROUP_OF[nxt.key];
+    if (group) {
+      const g = PAUSE_GROUPS[group];
+      const hits = (history || []).filter(h => {
+        const hc = crop(h.crop);
+        return hc && hc.key !== nxt.key && PAUSE_GROUP_OF[hc.key] === group && h.year <= year && year - h.year < g.years;
+      });
+      if (hits.length) {
+        const last = hits.reduce((a, b) => (b.year >= a.year ? b : a));
+        score = Math.min(score, 30);
+        reasons.unshift(`Anbaupause zu verwandter Kultur nicht eingehalten: ${crop(last.crop).title} ${last.year} ` +
+          `(${g.why}; Richtwert ${g.years} Jahre).`);
+      }
+    }
     reasons.push('Bewertung nur aus bekannter Historie; Standort und Zwischenfrüchte mitprüfen.');
     return [score, reasons];
   }
 
-  FFK.crops = { CROPS, SUGGESTABLE, GROUP_NAMES, VARIANT_NAMES, CHOICES, choiceOf, crop, rotationScore };
+  FFK.crops = { CROPS, PAUSE_GROUPS, PAUSE_GROUP_OF, SUGGESTABLE, GROUP_NAMES, VARIANT_NAMES, CHOICES, choiceOf, crop, rotationScore };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

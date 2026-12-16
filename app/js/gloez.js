@@ -11,11 +11,15 @@
   /* Nutzungsvarianten, die dieselbe Hauptkultur sind. */
   const SAME = { SILAGEMAIZE: 'MAIZE', MALTBARLEY: 'SPRINGBARLEY', TRITICALE_GPS: 'TRITICALE' };
 
-  /* Kennung der Hauptkultur oder null, wenn die Kultur nicht gemeldet wird: Gras, Feldfutter, Leguminosen,
+  /* Nach § 18 Abs. 3 GAPKondV nicht berücksichtigt: Gras und Grünfutter, feinkörnige Leguminosen (Klee, Luzerne),
+     Roggen in Selbstfolge. Körnerleguminosen (Erbsen, Ackerbohnen, Soja, Lupinen, Linsen, Bohnen) zählen mit. */
+  const EXEMPT_KEYS = ['CLOVER', 'ALFALFA', 'RYE'];
+
+  /* Kennung der Hauptkultur oder null, wenn die Kultur nicht gemeldet wird: Gras, Feldfutter, Klee und Luzerne,
      Zwischenfrüchte, Gründüngung, Roggen (Selbstfolge ausgenommen) und Spinat (mehrere Sätze im Jahr). */
   function mainCrop(name) {
     const c = cropOf(name);
-    if (!c || c.group === 'grass' || c.group === 'cover' || c.group === 'greenManure' || c.family === 'legume' || c.key === 'RYE' || name === 'SPINACH') return null;
+    if (!c || c.group === 'grass' || c.group === 'cover' || c.group === 'greenManure' || EXEMPT_KEYS.includes(c.key) || name === 'SPINACH') return null;
     return SAME[name] || name;
   }
 
@@ -26,7 +30,8 @@
 
   /* Je Zyklus der Fruchtfolge ein Hinweistext oder null. `cycles` kommt aus planner.project. */
   function notes(plan, cycles) {
-    const byYear = y => { const h = plan.history.find(x => x.year === y); return h ? mainCrop(h.crop) : null; };
+    /* Mehrere Kulturen in einem Jahr (Zweitfrucht): die zuletzt eingetragene zählt als Hauptkultur. */
+    const byYear = y => { const hs = plan.history.filter(x => x.year === y); return hs.length ? mainCrop(hs[hs.length - 1].crop) : null; };
     return cycles.map((cycle, i) => {
       const id = mainCrop(cycle.crop);
       if (id === null) return null;
@@ -37,7 +42,10 @@
       }
       const first = cycles[0].year;
       /* Unmittelbar davor: die Vorfrucht, ohne Angabe der Eintrag der Historie aus dem Vorjahr. */
-      if ((plan.previous ? mainCrop(plan.previous) : byYear(first - 1)) === id) {
+      /* Ist die Vorfrucht eine Zwischenfrucht oder Gründüngung, zählt die Hauptkultur aus der Historie. */
+      const prevCrop = plan.previous ? cropOf(plan.previous) : null;
+      const before = prevCrop && prevCrop.group !== 'cover' && prevCrop.group !== 'greenManure' ? mainCrop(plan.previous) : byYear(first - 1);
+      if (before === id) {
         n++;
         for (let y = first - 2; byYear(y) === id; y--) n++;
       }
