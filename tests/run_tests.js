@@ -1,23 +1,14 @@
-/* Prüft den JavaScript-Rechenkern gegen die Python-Referenz (tests/reference.json.gz).
-   Aufruf: node tests/run_tests.js */
+/* Prüft den Rechenkern: feste Testwerte (tests/reference.json.gz) und eigene Tests.
+   Aufruf: node tests/run_tests.js
+   Ändern sich Ergebnisse absichtlich: node tests/update_reference.js (siehe dort). */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
+const { APP, loadCore, norm, readReference, runCase, runUnits } = require('./core');
 
-const APP = path.join(__dirname, '..', 'app', 'js');
-const CORE = ['util.js', 'data.js', 'crops.js', 'planner.js', 'grassland.js', 'regions.js', 'workload.js', 'advisor.js', 'geo.js', 'store.js', 'api.js', 'demo.js'];
-function loadCore(withProj4) {
-  const ctx = { console, URLSearchParams, Uint8Array, Math, Date, JSON, crypto: require('crypto').webcrypto };
-  ctx.globalThis = ctx;
-  vm.createContext(ctx);
-  if (withProj4) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'vendor', 'proj4', 'proj4.js'), 'utf8'), ctx);
-  for (const f of CORE) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf8'), ctx, { filename: f });
-  return ctx.FFK;
-}
 const FFK = loadCore(false);
-const norm = x => JSON.parse(JSON.stringify(x));
 
 let failures = 0, checks = 0;
 function same(actual, expected, what) {
@@ -31,40 +22,28 @@ function same(actual, expected, what) {
       const a = JSON.stringify(norm(actual)), b = JSON.stringify(norm(expected));
       let i = 0;
       while (i < a.length && a[i] === b[i]) i++;
-      console.log('  JS    : …' + a.slice(Math.max(0, i - 160), i + 200));
-      console.log('  Python: …' + b.slice(Math.max(0, i - 160), i + 200));
+      console.log('  ist     : …' + a.slice(Math.max(0, i - 160), i + 200));
+      console.log('  erwartet: …' + b.slice(Math.max(0, i - 160), i + 200));
     }
   }
 }
 
-const ref = JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(__dirname, 'reference.json.gz'))).toString('utf8'));
-
 /* 1) Szenarien über den Store */
+const ref = readReference();
+const NAMES = { overview: 'Schlagliste', settings: 'Betriebseinstellungen', detail: 'Arbeitsplan', suggestion: 'Vorschlag', recommend: 'Empfehlung', workload: 'Arbeitszeit' };
 ref.cases.forEach((c, i) => {
-  const st = new FFK.store.Store(JSON.parse(JSON.stringify(c.data)));
-  same(st.overview(), c.out.overview, `Fall ${i}: Schlagliste`);
-  same(st.settings(), c.out.settings, `Fall ${i}: Betriebseinstellungen`);
-  same(st.detail(c.fid), c.out.detail, `Fall ${i}: Arbeitsplan`);
-  if (!c.grass) {
-    same(st.suggestion(c.fid, c.out.suggest_count), c.out.suggestion, `Fall ${i}: Vorschlag`);
-    same(st.recommendation(c.fid, { slot: c.out.slot }), c.out.recommend, `Fall ${i}: Empfehlung (Position ${c.out.slot})`);
-  }
-  same(st.workload(c.out.workload_year), c.out.workload, `Fall ${i}: Arbeitszeit`);
+  const out = runCase(FFK, c);
+  for (const [k, label] of Object.entries(NAMES)) if (k in c.out) same(out[k], c.out[k], `Fall ${i}: ${label}`);
 });
 
 /* 2) Einzelfunktionen */
 const U = FFK.util;
-for (const [s, exp] of ref.units.parse_md) same(FFK.regions.parseMd(s), exp, `parse_md(${JSON.stringify(s)})`);
-const errOr = fn => { try { return { ok: fn() }; } catch (e) { return { error: e.message }; } };
-for (const [b, exp] of ref.units.clean_settings) same(errOr(() => FFK.store.cleanSettings(b, {})), exp, `clean_settings(${JSON.stringify(b)})`);
-for (const [b, exp] of ref.units.clean_sample) same(errOr(() => FFK.store.cleanSample(b)), exp, `clean_sample(${JSON.stringify(b)})`);
-for (const [b, exp] of ref.units.clean_site) same(errOr(() => FFK.advisor.cleanSite(b)), exp, `clean_site(${JSON.stringify(b)})`);
-for (const [x, d, exp] of ref.units.fmt) same(U.fmtDe(x, d), exp, `_fmt(${x}, ${d})`);
-for (const [x, d, exp] of ref.units.round) same(U.round(x, d), exp, `round(${x}, ${d})`);
+const units = runUnits(FFK, ref.units);
+for (const [k, list] of Object.entries(ref.units)) list.forEach((exp, i) => same(units[k][i], exp, `${k}: ${JSON.stringify(exp.slice(0, -1))}`));
 
-console.log(`\nReferenzvergleich: ${checks - failures}/${checks} Prüfungen identisch mit Python.`);
+console.log(`\nFeste Testwerte: ${checks - failures}/${checks} Prüfungen stimmen.`);
 
-/* 3) Eigene Tests für die Browser-Version */
+/* 3) Eigene Tests */
 const own = [];
 const test = (name, fn) => own.push([name, fn]);
 

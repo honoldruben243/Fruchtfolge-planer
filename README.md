@@ -119,18 +119,14 @@ keine Rechtliche Verantwortung auf Korrektheit!
   - `store.js`: Datenmodell.
   - `api.js`: lokale Schnittstelle mit denselben Pfaden wie der frühere Python-Server.
 - `persist.js`: IndexedDB, tägliche Sicherungen und Datendatei (File System Access API).
-- `data.js` wird aus der Python-Referenz erzeugt: `python3 tools/gen_data.py python-referenz`.
+- `data.js`: Stammdaten (Kulturen, Standortprofile, Rechtstexte und deren Stand), von Hand gepflegt.
 - Fremdbibliotheken liegen in `app/vendor/`: Leaflet (BSD-2), Leaflet.draw (MIT), shpjs (MIT) und proj4js (MIT).
 
-**Tests:** `node tests/run_tests.js`.
-- Der Test vergleicht den JavaScript-Kern mit der Python-Version 1.1 anhand von 400 zufälligen Szenarien:
-  Arbeitspläne, Sperrfristen, Vorschläge, Empfehlungen, Arbeitszeit und Eingabeprüfung. Alle Ergebnisse
-  müssen exakt übereinstimmen.
-- Die Referenz neu erzeugen: `python3 tools/make_reference.py python-referenz 400` (schreibt
-  `tests/reference.json.gz`).
-- `python-referenz/` enthält den Rechenkern der früheren Python-Version 1.1 samt ihren Tests
-  (`cd python-referenz && python3 -m unittest discover -s tests`). Er wird nur zum Erzeugen von `data.js` und
-  der Testreferenz gebraucht, nicht zum Betrieb des Planers.
+**Tests:** `node tests/run_tests.js` (nur Node nötig).
+- 400 gespeicherte Szenarien mit festen Ergebnissen (`tests/reference.json.gz`): Arbeitspläne, Sperrfristen,
+  Vorschläge, Empfehlungen, Arbeitszeit und Eingabeprüfung. Dazu eigene Tests für Oberflächen-nahe Funktionen.
+- Ändern sich Ergebnisse **absichtlich** (neue Regel, neuer Text): `node tests/update_reference.js` zeigt jede
+  betroffene Stelle; erst nach der Kontrolle mit `--write` übernehmen.
 - Bei jedem Hochladen auf GitHub laufen die Tests automatisch (`.github/workflows/tests.yml`).
 - Neue Version veröffentlichen: Versionsnummer in `app/js/version.js` erhöhen. Der Offline-Zwischenspeicher
   (`app/sw.js`) richtet sich danach; Besucher laden geänderte Dateien ohnehin zuerst aus dem Netz.

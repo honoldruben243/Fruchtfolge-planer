@@ -147,8 +147,8 @@
   }
 
   /* Alte Ankreuzoption „Zwischenfrucht einplanen“ (options.cover) in die Zwischenfrucht-Auswahl übernehmen:
-     als abfrierende Zwischenfrucht vor der Hauptkultur. Der Rechenkern versteht die alte Angabe weiterhin
-     (Abgleich mit der Python-Referenz), die Oberfläche bietet sie nicht mehr an. Gibt die Zahl der Schläge zurück. */
+     als abfrierende Zwischenfrucht vor der Hauptkultur. Der Rechenkern versteht die alte Angabe weiterhin,
+     die Oberfläche bietet sie nicht mehr an. Gibt die Zahl der Schläge zurück. */
   function migrateCover(data) {
     let n = 0;
     for (const f of (U.isObj(data) && Array.isArray(data.fields)) ? data.fields : []) {
@@ -449,7 +449,7 @@
           target: plan ? (kind === 'acker' ? plan.target : 'GRUENLAND') : null,
           has_site: this.hasSite(f),
           km: farm ? U.round(GEO.km(farm.lon, farm.lat, lon, lat), 1) : null };
-        /* Nur wenn vorhanden: die Schlagliste bleibt so gleich zur Python-Referenz. */
+        /* Nur wenn vorhanden. */
         if (U.truthy(f.place)) o.place = U.pyStr(f.place);
         return o;
       });

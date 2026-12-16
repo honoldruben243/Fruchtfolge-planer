@@ -325,7 +325,7 @@
   /* ---------- Standort- und Klimahinweise je Schlag ----------
      Ergänzen die Empfehlung um konkrete Hinweise aus Schlagdaten (Bodenart, Hanglage, Größe) und – falls abgerufen –
      aus Open-Meteo-Tageswerten (Temperatur, Tiefsttemperatur, Niederschlag). Die Punkte der Empfehlung bleiben
-     unverändert (identisch mit der Python-Referenz); ohne Klimadaten entstehen nur die statischen Hinweise. */
+     unverändert; ohne Klimadaten entstehen nur die statischen Hinweise. */
   const HEAVY = new Set(A.heavy || []);
   /* Frostempfindliche Sommerungen: Schwelle der Lufttemperatur (2 m), ab der Spätfrost nach dem Auflauf schadet. */
   const FROST_SENSITIVE = { GREENBEAN: 0, SOYBEAN: 0, SORGHUM: 0, POTATO: 0, MAIZE: -2, SILAGEMAIZE: -2, SUNFLOWER: -2, SUGARBEET: -2, BEETROOT: -2 };
