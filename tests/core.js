@@ -6,7 +6,7 @@ const vm = require('vm');
 const zlib = require('zlib');
 
 const APP = path.join(__dirname, '..', 'app', 'js');
-const CORE = ['util.js', 'data.js', 'crops.js', 'planner.js', 'grassland.js', 'regions.js', 'workload.js', 'advisor.js', 'geo.js', 'store.js', 'api.js', 'demo.js'];
+const CORE = ['util.js', 'data.js', 'crops.js', 'planner.js', 'gloez.js', 'grassland.js', 'regions.js', 'workload.js', 'advisor.js', 'geo.js', 'store.js', 'api.js', 'demo.js'];
 const REFERENCE = path.join(__dirname, 'reference.json.gz');
 
 function loadCore(withProj4) {

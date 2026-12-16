@@ -5,7 +5,7 @@
   const FFK = G.FFK;
   const U = FFK.util, VE = FFK.ValueError;
   const { CROPS, GROUP_NAMES } = FFK.crops;
-  const P = FFK.planner, GR = FFK.grassland, A = FFK.advisor, R = FFK.regions, W = FFK.workload, GEO = FFK.geo;
+  const P = FFK.planner, GR = FFK.grassland, A = FFK.advisor, R = FFK.regions, W = FFK.workload, GEO = FFK.geo, GZ = FFK.gloez;
 
   const SOIL_TYPES = A.SOIL_ORDER.slice();
   const FARM_FLAGS = ['eco', 'biogas', 'forage', 'c_beet', 'c_potato', 'c_veg'];
@@ -409,6 +409,36 @@
       this.save();
       return plan;
     }
+    /* Anbaujahr abschließen: Die Kultur wird zur Vorfrucht, der Arbeitsplan beginnt neu. */
+    closeSeason(fid, body) {
+      body = body || {};
+      const f = this.field(fid);
+      if (!f || !U.truthy(f.plan)) return false;
+      if (f.kind === 'gruenland') {
+        const plan = GR.grassFrom(f.plan);
+        plan.year += 1;
+        plan.progress = {};
+        f.plan = GR.grassJson(plan);
+      } else {
+        const plan = P.planFrom(f.plan);
+        if (!U.has(CROPS, plan.target)) throw new VE('Es ist keine Kultur geplant, die abgeschlossen werden kann');
+        const next = U.pyStr(get(body, 'next', ''));
+        if (!U.has(CROPS, next)) throw new VE('Bitte die nächste Kultur wählen');
+        let date;
+        try { date = U.fromIso(U.pyStr(get(body, 'date', ''))); } catch (e) { throw new VE('Erntedatum fehlt oder ist ungültig'); }
+        if (date > U.today()) throw new VE('Das Erntedatum liegt in der Zukunft');
+        plan.history = P.cleanHistory(P.history(plan).concat([{ crop: plan.target, year: U.year(date) }]));
+        plan.previous = plan.target;
+        plan.target = next;
+        if (plan.rotation[0] === next) plan.rotation = plan.rotation.slice(1);
+        plan.start = date;
+        plan.progress = {};
+        plan.catch_crop = 'none';
+        f.plan = P.planJson(plan);
+      }
+      this.save();
+      return true;
+    }
     mark(fid, taskId, done, skipped) {
       const f = this.field(fid);
       if (!f || !U.truthy(f.plan)) return false;
@@ -463,7 +493,9 @@
         plan: f.plan === undefined ? null : f.plan, soil: f.soil || [], cycles: [] };
       if (plan) {
         const grass = kind === 'gruenland';
-        for (const c of this.annotated(f, plan)) {
+        const cycles = this.annotated(f, plan);
+        const gloez = grass ? [] : GZ.notes(plan, cycles);
+        for (const [i, c] of cycles.entries()) {
           const tasks = c.tasks.map(t => {
             const j = P.taskJson(t);
             const v = W.machineValues(plan, t);
@@ -472,7 +504,9 @@
             return j;
           });
           const title = grass ? `Dauergrünland – ${GR.USES[plan.use]}` : CROPS[c.crop].title;
-          res.cycles.push({ crop: c.crop, title, year: c.year, score: c.score, reasons: c.reasons, warnings: c.warnings, tasks, forecast: c.forecast });
+          const cycle = { crop: c.crop, title, year: c.year, score: c.score, reasons: c.reasons, warnings: c.warnings, tasks, forecast: c.forecast };
+          if (gloez[i]) cycle.gloez = gloez[i];
+          res.cycles.push(cycle);
         }
       }
       return res;

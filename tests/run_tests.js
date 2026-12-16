@@ -493,6 +493,80 @@ test('Sicherungsnamen: nur bekannte Arten, lesbare Bezeichnung', () => {
   assert.strictEqual(P.backupLabel('daten-2026-12-16-vor-irgendwas-101112.json').kind, '');
 });
 
+/* Plan rechnen und die Aufgaben je Zyklus als { id: [Start, Ende] } lesen. */
+const cyclesOf = d => FFK.planner.project(FFK.planner.planFrom(d));
+const task = (c, id) => c.tasks.find(t => t.id === id);
+
+test('Kleegras nach Getreide: Aussaat und erster Schnitt, danach Folgekultur ab Mitte September', () => {
+  const [a, b] = cyclesOf({ previous: 'WHEAT', target: 'CLOVER', start: '2027-02-01', rotation: ['WHEAT'] });
+  assert.ok(task(a, 'sow') && task(a, 'stubble'), 'Aussaat mit Bodenbearbeitung');
+  assert.strictEqual(task(a, 'harvest').label, 'Erster Schnitt');
+  assert.ok(!task(a, 'n1'), 'Leguminose ohne Stickstoffgabe');
+  assert.strictEqual(a.year, 2027);
+  assert.ok(task(b, 'stubble').start >= U.date(2027, 9, 15), 'Umbruch erst ab Mitte September');
+  assert.strictEqual(b.year, 2028);
+});
+
+test('Mehrjähriger Bestand: nur Pflege, weiteres Jahr in der Folge zählt als nächstes Jahr', () => {
+  const [a, b] = cyclesOf({ previous: 'CLOVER', target: 'CLOVER', start: '2026-12-01', rotation: ['CLOVER'] });
+  assert.ok(!task(a, 'sow') && task(a, 'harvest'));
+  assert.strictEqual(a.score, null);
+  assert.deepStrictEqual(norm(a.reasons), ['Mehrjähriger Bestand wird weitergeführt.']);
+  assert.ok(!task(b, 'sow'));
+  assert.deepStrictEqual([a.year, b.year], [2027, 2028]);
+  const [c, d] = cyclesOf({ previous: 'WHEAT', target: 'GRASS', start: '2027-02-01', rotation: ['GRASS'] });
+  assert.deepStrictEqual([c.year, d.year], [2027, 2028], 'auch bei Gras mit langem Schnittfenster');
+  const [only] = cyclesOf({ target: 'ALFALFA', start: '2027-02-01' });
+  assert.ok(!task(only, 'sow'), 'ohne Vorfrucht wird ein vorhandener Bestand angenommen');
+});
+
+test('Herbstansaat von Gras: erster Schnitt und Stickstoff erst im Folgejahr', () => {
+  const [a] = cyclesOf({ previous: 'WHEAT', target: 'GRASS', start: '2027-08-01', options: { tillage: 'direct' } });
+  assert.strictEqual(U.month(task(a, 'sow').start), 8);
+  assert.strictEqual(a.year, 2028);
+  assert.strictEqual(U.year(task(a, 'n1').start), 2028);
+});
+
+const seasonStore = plan => new FFK.store.Store({ fields: [okField({ plan })] });
+
+test('Anbaujahr abschließen: Kultur wird Vorfrucht, Plan beginnt neu', () => {
+  const st = seasonStore({ previous: 'BARLEY', target: 'CANOLA', start: '2025-08-10', rotation: ['WHEAT', 'MAIZE'], catch_crop: 'frost',
+    progress: { harvest: { done: true, done_at: '2026-07-28' } }, machines: { sow: { width: 6, speed: 8, efficiency: 80 } } });
+  const id = st.data.fields[0].id;
+  assert.throws(() => st.closeSeason(id, { date: '2026-07-28', next: '' }), /nächste Kultur/);
+  assert.throws(() => st.closeSeason(id, { date: '2999-01-01', next: 'WHEAT' }), /Zukunft/);
+  assert.throws(() => st.closeSeason(id, { date: 'gestern', next: 'WHEAT' }), /Erntedatum/);
+  assert.strictEqual(st.data.fields[0].plan.target, 'CANOLA', 'nach Fehlern unverändert');
+  assert.strictEqual(st.closeSeason(id, { date: '2026-07-28', next: 'WHEAT' }), true);
+  const p = st.data.fields[0].plan;
+  assert.deepStrictEqual([p.previous, p.target, p.start, p.catch_crop], ['CANOLA', 'WHEAT', '2026-07-28', 'none']);
+  assert.deepStrictEqual(norm(p.rotation), ['MAIZE']);
+  assert.deepStrictEqual(norm(p.history), [{ crop: 'BARLEY', year: 2025 }, { crop: 'CANOLA', year: 2026 }]);
+  assert.deepStrictEqual(norm(p.progress), {});
+  assert.ok(p.machines.sow, 'Maschinenwerte bleiben');
+  assert.strictEqual(st.closeSeason('gibtsnicht', {}), false);
+});
+
+test('Jahr abschließen beim Grünland', () => {
+  const st = new FFK.store.Store({ fields: [okField({ kind: 'gruenland', plan: { year: 2026, use: 'wiese', progress: { mow1: { done: true } } } })] });
+  st.closeSeason(st.data.fields[0].id, {});
+  assert.strictEqual(st.data.fields[0].plan.year, 2027);
+  assert.deepStrictEqual(norm(st.data.fields[0].plan.progress), {});
+});
+
+test('GLÖZ-7-Hinweis: nur bei nachweislich wiederholter Hauptkultur', () => {
+  const notes = d => { const plan = FFK.planner.planFrom(d); return FFK.gloez.notes(plan, FFK.planner.project(plan)).map(n => n === null ? 0 : n.includes('in Folge') ? 3 : 2); };
+  const at = { start: '2026-08-10' };
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'WHEAT', target: 'WHEAT', rotation: ['WHEAT'] })), [2, 3]);
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'MAIZE', target: 'SILAGEMAIZE' })), [2], 'Silo- und Körnermais sind dieselbe Kultur');
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'MAIZE', target: 'MAIZE', history: [{ crop: 'SILAGEMAIZE', year: 2025 }] })), [3]);
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'CANOLA', target: 'WHEAT', history: [{ crop: 'WHEAT', year: 2025 }] })), [0], 'dazwischen gewechselt');
+  assert.deepStrictEqual(norm(notes({ ...at, previous: 'BARLEY', target: 'SPRINGBARLEY' })), [0], 'Winter- und Sommerform zählen getrennt');
+  for (const c of ['PEA', 'CLOVER', 'RYE', 'SPINACH', 'GRASS']) assert.deepStrictEqual(norm(notes({ ...at, previous: c, target: c })), [0], c);
+  const st = seasonStore({ previous: 'WHEAT', target: 'WHEAT', start: '2026-08-10' });
+  assert.match(st.detail(st.data.fields[0].id).cycles[0].gloez, /§ 18 Abs\. 2/);
+});
+
 (async () => {
   let bad = 0;
   for (const [name, fn] of own) {

@@ -247,7 +247,7 @@
       cons.push([0, 'Raps nach Weizen: späte Weizenernte verkürzt die Rapsaussaat – frühe Sorte oder Gerste als Vorfrucht günstiger.']);
     }
     if (crop.name === 'CLOVER' || crop.name === 'ALFALFA') {
-      cons.push([0, 'Mehrjährig: Die Planung zeigt nur die Bestandspflege; Folgekultur nach dem Umbruch separat planen.']);
+      cons.push([0, 'Mehrjährig: bindet das Feld. Soll der Bestand länger als ein Jahr stehen, die Kultur in der Fruchtfolge erneut eintragen.']);
     }
     return [Math.max(0, Math.min(100, score)), pros, cons, ko];
   }

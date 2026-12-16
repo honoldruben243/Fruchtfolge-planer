@@ -40,7 +40,7 @@ function dialog({title,text='',fields=[],ok='OK',cancel='Abbrechen',alt='',dange
       if(f.type==='select')return lab+sel('dlg_'+f.id,f.options,f.value);
       if(f.type==='checkbox')return `<label class="c"><input type="checkbox" id="dlg_${f.id}"${f.value?' checked':''}> ${esc(f.label)}</label>`;
       if(f.type==='file')return lab+`<input type="file" id="dlg_${f.id}" accept="${esc(f.accept||'')}">`;
-      return lab+`<input id="dlg_${f.id}" value="${esc(f.value??'')}" placeholder="${esc(f.placeholder||'')}" ${f.type==='number'?'inputmode="decimal"':''}>`;
+      return lab+`<input id="dlg_${f.id}"${f.type==='date'?' type="date"':''} value="${esc(f.value??'')}" placeholder="${esc(f.placeholder||'')}" ${f.type==='number'?'inputmode="decimal"':''}>`;
     };
     d.innerHTML=`<form><h3>${esc(title)}</h3>${text?`<p class="mut" style="font-size:13px">${text}</p>`:''}${fields.map(fh).join('')}
       <div class="err" id="dlgErr"></div><div class="dlgbtns">${cancel?`<button type="button" id="dlgNo">${esc(cancel)}</button>`:''}${alt?`<button type="button" id="dlgAlt">${esc(alt)}</button>`:''}<button class="${danger?'danger':'pri'}">${esc(ok)}</button></div></form>`;
@@ -532,6 +532,7 @@ function renderCycles(){
     h+=`<div class="card cycle"><div class="head">${c.score==null?'':`<span class="badge" style="background:${col}" title="Fruchtfolge-Bewertung 0–100">${c.score}</span>`}
       <div style="flex:1"><b>${esc(c.title)}</b> <span class="mut">${g?'Jahr':'Ernte'} ${c.year}${c.forecast?' · Vorschau':''}</span></div></div>
       ${c.reasons.slice(0,2).map(r=>`<div class="mut">${esc(r)}</div>`).join('')}
+      ${c.gloez?`<div class="note">${esc(c.gloez)}</div>`:''}
       ${c.warnings.length?`<details${ci===0?'':' '}><summary class="mut">⚠ ${c.warnings.length} Hinweis${c.warnings.length>1?'e':''}</summary>${c.warnings.map(w=>`<div class="note">${esc(w)}</div>`).join('')}</details>`:''}
       ${ci===0&&nextId?'<div class="mut noprint" style="margin:6px 0 2px">Grün markiert: nächste offene Arbeit. Details beim Darüberfahren.</div>':''}<table><thead><tr><th style="width:26px"></th><th>Arbeit</th><th>Zeitraum</th><th class="num">Std.</th></tr></thead>`;
     for(const t of c.tasks){
@@ -544,9 +545,10 @@ function renderCycles(){
       <td class="dt">${fmt(t.start)}<br><span class="mut">bis ${fmt(t.finish)}</span></td>
       <td class="num">${t.hours!=null?(c.forecast?num(t.hours):`<button class="link" data-mach="${esc(t.id)}" title="Arbeitsbreite, Geschwindigkeit, Wirkungsgrad ändern">${num(t.hours)}</button>`):''}</td></tr>`;
     }
-    h+='</table></div>';
+    h+=`</table>${ci===0?closeHtml(d,c,g):''}</div>`;
   }
   box.innerHTML=h;
+  if($('closeBtn'))$('closeBtn').onclick=closeSeason;
   box.querySelectorAll('[data-done]').forEach(e=>e.onchange=()=>mark({task_id:e.dataset.done,done:e.checked}));
   box.querySelectorAll('[data-skip]').forEach(e=>e.onclick=()=>{const t=d.cycles[0].tasks.find(x=>x.id===e.dataset.skip);mark({task_id:t.id,skipped:!t.skipped})});
   box.querySelectorAll('[data-mach]').forEach(e=>e.onclick=async()=>{
@@ -558,6 +560,35 @@ function renderCycles(){
   });
 }
 async function mark(b){try{await post(`/api/fields/${SEL}/task`,b);saved();await loadDetail(false)}catch(e){fail(e)}}
+
+/* --- Anbaujahr abschließen --- */
+/* Knopf unter dem laufenden Arbeitsplan; hervorgehoben, sobald geerntet ist bzw. das Planjahr vorbei ist. */
+function closeHtml(d,c,g){
+  const over=g?c.year<new Date().getFullYear():c.tasks.some(t=>t.id==='harvest'&&t.done);
+  return `<div class="noprint" style="margin-top:8px">${over?`<div class="info">${g?`Der Plan steht noch auf ${c.year}.`:'Die Ernte ist abgehakt.'} Jetzt abschließen, damit der nächste Arbeitsplan beginnt.</div>`:''}
+    <button type="button" id="closeBtn"${over?' class="pri"':''}>${g?`Jahr ${c.year} abschließen …`:'Anbaujahr abschließen …'}</button></div>`;
+}
+async function closeSeason(){
+  await saving;
+  const d=DETAIL,fid=SEL,c=d.cycles[0],g=d.kind==='gruenland';
+  if(!c)return;
+  let body={};
+  if(g){
+    if(!await confirmDlg(`Jahr ${c.year} abschließen?`,`Der Jahresplan ${c.year+1} beginnt, die abgehakten Arbeiten werden zurückgesetzt. Vorher wird eine Sicherung angelegt.`,'Abschließen'))return;
+  }else{
+    const harvest=c.tasks.find(t=>t.id==='harvest');
+    const rot=(d.plan&&d.plan.rotation)||[],crop=FFK.crops.crop(c.crop);
+    const v=await dialog({title:'Anbaujahr abschließen',text:`<b>${esc(c.title)}</b> wird zur Vorfrucht und kommt in die Anbauhistorie. Der Arbeitsplan beginnt neu. Vorher wird eine Sicherung angelegt.`,
+      fields:[{id:'date',label:'Geerntet bzw. abgeschlossen am',type:'date',value:(harvest&&harvest.done_at)||today(),required:true},
+        {id:'next',label:'Nächste Kultur',type:'select',options:[['','– bitte wählen –'],...cropOptions(false)],value:rot[0]||(crop&&crop.group==='grass'?c.crop:''),required:true}],ok:'Abschließen'});
+    if(!v)return;body={date:v.date,next:v.next};
+    if(body.date>today()){fail(new Error('Das Datum liegt in der Zukunft.'));return}
+  }
+  try{await FFK.persist.snapshot(STORE.data,'saisonwechsel')}
+  catch(e){fail(new Error('Nicht abgeschlossen: Die Sicherung davor ist fehlgeschlagen ('+(e.message||e)+').'));return}
+  try{await post(`/api/fields/${fid}/close`,body);saved();await refresh(false);await loadDetail(true);toast(g?`Jahresplan ${c.year+1} angelegt`:'Neues Anbaujahr angelegt')}
+  catch(e){fail(e)}
+}
 
 /* --- Empfehlung --- */
 const SITE_FLAGS=[['irrigation','Beregnung möglich'],['waterlogging','Staunässe / hoher Grundwasserstand'],['erosion','Hanglage / erosionsgefährdet'],['stones','Steiniger Boden'],

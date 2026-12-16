@@ -68,6 +68,7 @@
         return ha !== null ? ok({ area_ha: ha }) : notFound('Feld nicht gefunden');
       }
       if ((m = /^\/api\/fields\/([^/]+)\/plan$/.exec(p))) return r(!!store.setPlan(m[1], b));
+      if ((m = /^\/api\/fields\/([^/]+)\/close$/.exec(p))) return r(store.closeSeason(m[1], b), 'Kein Plan zum Abschließen');
       if ((m = /^\/api\/fields\/([^/]+)\/site$/.exec(p))) {
         const s = store.setSite(m[1], b);
         return s !== null ? ok(s) : notFound('Feld nicht gefunden');

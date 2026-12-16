@@ -210,13 +210,17 @@
     return out;
   }
 
+  /* Mehrjährige Kultur, die schon auf dem Feld steht (nur Pflege)? Ohne Angabe einer Vorfrucht wird das angenommen. */
+  const isStanding = (previous, target) => target.group === 'grass' && (previous === null || previous.key === target.key);
+
   /* Liefert [Aufgaben, Warnungen] für den Anbau von `target` ab `now`. */
   function build(previous, target, opt, now, first, soil, catchCrop) {
     const tasks = [], warnings = [];
     let cc = catchCropOf(catchCrop);
     const work = opt.work_days, buffer = 2, flushWait = 7;
     const perennial = target.group === 'grass';
-    if (!target.harvest.length || (!perennial && !target.sow.length)) return [tasks, ['Für diese Kultur fehlen Saat-/Erntefenster.']];
+    const standing = isStanding(previous, target);
+    if (!target.harvest.length || (!standing && !target.sow.length)) return [tasks, ['Für diese Kultur fehlen Saat-/Erntefenster.']];
     const add = makeAdd(tasks);
 
     const mode = opt.tillage;
@@ -235,18 +239,20 @@
     const earliest = Math.max(now + 21, prepEnd + preparation);
 
     let win = nextWindow(target.sow, earliest, work);
-    if (perennial && !win) win = [now, now];
+    if (standing && !win) win = [now, now];
     if (!win) return [tasks, ['Kein nutzbares Saatfenster gefunden.']];
     const [sow, sowEnd] = win;
     if (sow - earliest > 28) warnings.push('Für Vorbereitung und Zeitpuffer wird das nächste ausreichend lange Saatfenster genutzt. Termine prüfen.');
-    /* Gründüngung: Umbruch frühestens nach einer Vegetationsperiode (harvest_after), sonst wie bisher 8 Wochen. */
-    const hwin = nextWindow(target.harvest, sow + (target.harvest_after || 56));
+    /* Gründüngung: Umbruch frühestens nach einer Vegetationsperiode (harvest_after), sonst wie bisher 8 Wochen.
+       Im Herbst angesäte mehrjährige Bestände werden erst im Folgejahr zum ersten Mal geschnitten. */
+    const autumnSown = perennial && U.month(sow) >= 8;
+    const hwin = nextWindow(target.harvest, autumnSown ? U.date(U.year(sow) + 1, 1, 1) : sow + (target.harvest_after || 56));
     if (!hwin) return [tasks, ['Kein nutzbares Erntefenster gefunden.']];
     const [harvest, harvestEnd] = hwin;
     const nutrient = (tid, kind, label, detail, start, finish, after) => add(tid, kind, label, detail, start, finish, after === undefined ? null : after, true);
 
-    if (cc !== 'none' && (perennial || target.group === 'cover')) {
-      warnings.push(perennial ? 'Zwischenfrucht entfällt: Bestandspflege eines mehrjährigen Bestands.'
+    if (cc !== 'none' && (standing || target.group === 'cover')) {
+      warnings.push(standing ? 'Zwischenfrucht entfällt: Bestandspflege eines mehrjährigen Bestands.'
         : 'Zwischenfrucht entfällt: Die Kultur ist selbst eine Zwischenfrucht.');
       cc = 'none';
     }
@@ -254,8 +260,9 @@
     const ccPlan = cc === 'none' ? null : catchCropWindows(cc, target, mode, now, sow, work, buffer, stoneWork, residue, stubbleWork ? stubbleStart : null, warnings);
     if (!ccPlan) cc = 'none';
 
-    if (perennial) {
-      warnings.push('Bestandspflege: vorhandener Bestand. Neuanlage/Umbruch separat planen.');
+    if (standing) {
+      warnings.push(previous === null ? 'Bestandspflege: vorhandener Bestand. Für eine Neuansaat die Vorfrucht angeben.'
+        : 'Bestandspflege: Der Bestand steht bereits und wird weitergeführt.');
       const cut = nextWindow(target.harvest, now + 14);
       if (!cut) return [tasks, warnings.concat(['Kein nutzbares Schnittfenster gefunden.'])];
       const care = Math.max(now, cut[0] - 56);
@@ -338,7 +345,7 @@
     if (mode === 'reduced') warnings.push('Reduzierte Bodenbearbeitung: flache Arbeit nur bei Bedarf; Saatbettbereitung möglichst mit der Aussaat kombinieren.');
     if (target.group !== 'root') add('roll', 'roll', 'Walzen nach Bedarf', 'Nur bei passender Kultur, Struktur und Feuchte.', sow, sowEnd + 2, 'sow', true);
     let nDate = sow + 5;
-    const winter = target.group === 'winterCereal' || target.name === 'CANOLA';
+    const winter = target.group === 'winterCereal' || target.name === 'CANOLA' || perennial;
     if (winter && U.month(sow) >= 8) nDate = U.date(U.year(sow) + 1, 3, 1);
     if (target.family !== 'legume' && target.group !== 'cover') {
       const k = opt.fertilizer === 'npk' ? 'N' : 'mineral';
@@ -364,8 +371,16 @@
           'Aufwuchs mulchen und liegen lassen (keine Abfuhr); hält Unkraut kurz und fördert die Leguminosen. Schnitthöhe ca. 8–10 cm.', d, d + 10, 'sow', true);
       }
     }
-    const h = add('harvest', 'harvest', target.harvest_label || (target.group === 'cover' ? 'Zwischenfrucht beenden' : `Ernte: ${target.title}`),
-      target.harvest_detail || 'Reife und Feuchte entscheiden; das Monatsfenster ersetzt keine Bestandskontrolle.', harvest, harvestEnd, 'sow');
+    if (perennial) {
+      if (sow + 52 < harvest) {
+        add('topping', 'mulch', 'Schröpfschnitt bei Bedarf', 'Nur bei starkem Unkrautdruck nach der Ansaat hoch mähen; nicht bei nassem Boden.', sow + 42, sow + 52, 'sow', true);
+      }
+      warnings.push('Neuansaat. Steht der Bestand schon? Dann als Vorfrucht dieselbe Kultur wählen – dann erscheint nur die Pflege.');
+      warnings.push('Eine Folgekultur ist ab Mitte September des ersten Nutzungsjahres eingeplant. Soll der Bestand länger stehen, dieselbe Kultur als Folgekultur eintragen.');
+    }
+    const h = add('harvest', 'harvest', perennial ? 'Erster Schnitt' : target.harvest_label || (target.group === 'cover' ? 'Zwischenfrucht beenden' : `Ernte: ${target.title}`),
+      perennial ? 'Erst bei ausreichendem Bestand und tragfähigem Boden mähen; weitere Schnitte nach Aufwuchs.'
+        : target.harvest_detail || 'Reife und Feuchte entscheiden; das Monatsfenster ersetzt keine Bestandskontrolle.', harvest, harvestEnd, 'sow');
     if (target.group === 'cover') h.kind = 'mulch';
     if (target.harvest_kind) h.kind = target.harvest_kind;
     if (Array.isArray(target.hints)) for (const w of target.hints) warnings.push(w);
@@ -586,8 +601,14 @@
   /* Wie build(), aber mit realistischem Anschluss an die Vorfrucht. Rückgabe: [Aufgaben, Warnungen, Start]. */
   function buildNext(previous, target, opt, start, early, soil, first, catchCrop) {
     early = early === undefined ? null : early;
+    if (isStanding(previous, target) && previous !== null) {
+      /* Weiteres Nutzungsjahr: beginnt ein Folgeschritt erst im Herbst, zählt die nächste Saison. */
+      const from = !first && U.month(start) >= 9 ? U.date(U.year(start) + 1, 1, 1) : start;
+      const [t, w] = build(previous, target, opt, from, !!first, soil, catchCrop);
+      return [t, w, from];
+    }
     const [tasks, warnings] = build(previous, target, opt, start, !!first, soil, catchCrop);
-    if (early === null || early >= start || target.group === 'grass') return [tasks, warnings, start];
+    if (early === null || early >= start) return [tasks, warnings, start];
     const sc = sowOf(tasks);
     const [te, we] = build(previous, target, opt, early, !!first, soil, catchCrop);
     const se = sowOf(te);
@@ -618,6 +639,12 @@
     if (!harvest) return [fallback + 365, null];
     return [harvest.finish + 1, harvest.start + opt.work_days + 1];
   }
+  /* Ausgangspunkt für die Kultur nach `cycle`. Mehrjährige Bestände bleiben bis Mitte September des Nutzungsjahres stehen. */
+  function followStart(cycle, opt, fallback) {
+    const harvest = find(cycle.tasks, 'harvest');
+    if (harvest && CROPS[cycle.crop].group === 'grass') return [Math.max(harvest.start + 1, U.date(cycle.year, 9, 15)), null];
+    return nextStarts(harvest, opt, fallback);
+  }
 
   function project(plan, rotation) {
     rotation = rotation === undefined || rotation === null ? plan.rotation : rotation;
@@ -634,11 +661,12 @@
       if (i === 0) applyProgress(tasks, plan.progress);
       const h = find(tasks, 'harvest');
       const year = U.year(h ? h.start : used);
-      const [score, reasons] = rotationScore(previous, c, hist, year);
+      let [score, reasons] = rotationScore(previous, c, hist, year);
+      if (previous !== null && isStanding(previous, c)) [score, reasons] = [null, ['Mehrjähriger Bestand wird weitergeführt.']];
       cycles.push({ crop: name, year, score, reasons, warnings, tasks, forecast: i > 0, start: used });
       hist.push({ crop: name, year });
       previous = c;
-      [start, early] = nextStarts(h, plan.options, used);
+      [start, early] = followStart(cycles[cycles.length - 1], plan.options, used);
     }
     return cycles;
   }
@@ -651,7 +679,7 @@
     if (!cycles.length) return [null, history(plan), plan.start, null];
     const last = cycles[cycles.length - 1];
     const hist = history(plan).concat(cycles.map(c => ({ crop: c.crop, year: c.year })));
-    const [start, early] = nextStarts(find(last.tasks, 'harvest'), plan.options, last.start !== null ? last.start : plan.start);
+    const [start, early] = followStart(last, plan.options, last.start !== null ? last.start : plan.start);
     return [CROPS[last.crop], hist, start, early];
   }
 
@@ -664,7 +692,7 @@
       if (!cycles.length) break;
       const last = cycles[cycles.length - 1];
       const hist = history(plan).concat(cycles.map(c => ({ crop: c.crop, year: c.year })));
-      const [start, early] = nextStarts(find(last.tasks, 'harvest'), plan.options, last.start !== null ? last.start : plan.start);
+      const [start, early] = followStart(last, plan.options, last.start !== null ? last.start : plan.start);
       const prev = CROPS[last.crop];
       let best = null, bestScore = -1;
       for (const name of SUGGESTABLE) {
@@ -690,7 +718,7 @@
   FFK.planner = {
     WORK_CHOICES, TILLAGE, CLASS_TXT, SEASON_DAYS, CATCH_CROPS, catchCropOf, catchCropHints, defaultOptions, optionsFrom, soilFresh, soilTasks, task, taskJson,
     sortTasks, makeAdd, nextWindow, find, build, cleanHistory, planFrom, planJson, applyProgress, history, buildNext,
-    missedSeason, nextStarts, project, slotContext, suggest,
+    missedSeason, isStanding, nextStarts, followStart, project, slotContext, suggest,
     NUTRIENT_DISCLAIMER, NUTRIENT_PROFILE, nutrientProfile, phRange, grassNutrientCrop, nutrientSummary, nutrientHints,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
